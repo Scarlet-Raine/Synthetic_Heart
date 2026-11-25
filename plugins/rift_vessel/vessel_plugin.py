@@ -1279,6 +1279,7 @@ class VesselPlugin(AIPluginBase):
         builtin = [
             "plugins.rift_vessel.minecraft.minecraft",
             "plugins.rift_vessel.retroxr.retroxr",
+            "plugins.rift_vessel.little_farm.connector",
         ]
         for module_path in builtin:
             try:
