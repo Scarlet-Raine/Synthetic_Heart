@@ -61,6 +61,38 @@ const rendererKind = computed<'vrm' | 'p2lrt'>(() =>
   settings.avatarRenderer === 'p2lrt' && avatar.avatarModel?.kind === 'p2lrt' ? 'p2lrt' : 'vrm',
 )
 
+/**
+ * Local rig fallback for the Stage-only build. The full integration sends
+ * `avatar_model` from Karada; here the settings drawer supplies it so the
+ * renderer switch works without DevTools. No clip map: the rig's modifier
+ * motion clips are not idle animations and drive the hair and eyelashes
+ * together, which looks wrong. Built-in blink, breathing and gaze stay on.
+ */
+const LOCAL_EXPRESSION_MAP: Record<string, string> = {
+  idle: 'expr_idle',
+  think: 'expr_think',
+  touch: 'expr_touch',
+  write: 'expr_write',
+  talk: 'expr_talk',
+  skin_change: 'expr_skin_change',
+}
+watch(
+  () => [settings.avatarRenderer, settings.p2lRigUrl] as const,
+  ([kind, url]) => {
+    if (kind !== 'p2lrt' || !url)
+      return
+    avatar.handleMessage({
+      type: 'avatar_model',
+      kind: 'p2lrt',
+      name: '2b',
+      url,
+      clip_map: {},
+      expression_map: { ...LOCAL_EXPRESSION_MAP },
+    })
+  },
+  { immediate: true },
+)
+
 let loadSequence = 0
 let rigSequence = 0
 let loadedRigUrl: string | null = null

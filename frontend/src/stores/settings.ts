@@ -29,6 +29,11 @@ export const useSettingsStore = defineStore('settings', () => {
     'synth-stage/avatar-renderer',
     'vrm',
   )
+  /** Local rig used when p2lrt is selected and the server sends no avatar_model. */
+  const p2lRigUrl = useLocalStorage(
+    'synth-stage/p2l-rig-url',
+    '/stage/p2l/2b.p2lrt',
+  )
 
   watchEffect(() => {
     document.documentElement.style.setProperty('--chromatic-hue', themeHue.value.toString())
@@ -37,5 +42,5 @@ export const useSettingsStore = defineStore('settings', () => {
   if (transparent)
     document.body.classList.add('transparent')
 
-  return { themeHue, micMode, apiToken, cameraPreset, transparent, avatarRenderer }
+  return { themeHue, micMode, apiToken, cameraPreset, transparent, avatarRenderer, p2lRigUrl }
 })

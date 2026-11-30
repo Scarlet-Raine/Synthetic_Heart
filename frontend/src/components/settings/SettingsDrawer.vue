@@ -35,6 +35,40 @@ const presets = Object.keys(CAMERA_PRESETS) as Array<keyof typeof CAMERA_PRESETS
 
       <section class="flex flex-col gap-2">
         <h3 class="text-xs uppercase tracking-wide text-white/50">
+          Avatar
+        </h3>
+        <div class="flex gap-2">
+          <button
+            class="flex-1 rounded-lg px-2 py-1.5 text-xs transition"
+            :class="settings.avatarRenderer === 'vrm'
+              ? 'bg-primary-500/80 text-white'
+              : 'bg-white/10 text-white/70 hover:bg-white/20'"
+            @click="settings.avatarRenderer = 'vrm'"
+          >
+            VRM
+          </button>
+          <button
+            class="flex-1 rounded-lg px-2 py-1.5 text-xs transition"
+            :class="settings.avatarRenderer === 'p2lrt'
+              ? 'bg-primary-500/80 text-white'
+              : 'bg-white/10 text-white/70 hover:bg-white/20'"
+            @click="settings.avatarRenderer = 'p2lrt'"
+          >
+            Live2D
+          </button>
+        </div>
+        <input
+          v-if="settings.avatarRenderer === 'p2lrt'"
+          v-model.trim="settings.p2lRigUrl"
+          type="text"
+          aria-label="Rig URL"
+          placeholder="/stage/p2l/2b.p2lrt"
+          class="w-full rounded-lg bg-white/10 px-2 py-1.5 text-xs text-white placeholder:text-white/30 focus:outline-none focus:ring-1 focus:ring-primary-400"
+        >
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <h3 class="text-xs uppercase tracking-wide text-white/50">
           Vox
         </h3>
         <VoiceSettings />
