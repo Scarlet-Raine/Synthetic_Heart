@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import type { VRM } from '@pixiv/three-vrm'
+import type { AvatarModelMessage } from '@/services/protocol'
 import type { SceneHost } from '@/composables/vrm/scene'
 
 import { useElementSize } from '@vueuse/core'
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 
 import type { AvatarDriver } from '@/composables/vrm/avatar-driver'
 
 import type { BlendshapeMap } from '@/composables/vrm/face'
 
+import { joinAssetUrl, lipLevelFromVisemes, P2lRenderer, createP2lRenderer } from '@/composables/p2l'
 import { createAvatarDriver } from '@/composables/vrm/avatar-driver'
 import { EyeSaccadeDriver } from '@/composables/vrm/eye-saccade'
 import { FacialDriver } from '@/composables/vrm/face'
@@ -21,10 +23,18 @@ import { useAvatarStore } from '@/stores/avatar'
 import { useConnectionStore } from '@/stores/connection'
 import { useSettingsStore } from '@/stores/settings'
 
+declare global {
+  interface Window {
+    __stage?: Record<string, unknown> & { p2l?: P2lRenderer }
+  }
+}
+
 const canvasRef = ref<HTMLCanvasElement | null>(null)
+const p2lCanvasRef = ref<HTMLCanvasElement | null>(null)
 const containerRef = ref<HTMLElement | null>(null)
 const loadError = ref<string | null>(null)
 const modelLoading = ref(false)
+const rigLoading = ref(false)
 /** 0–1 during VRM download, null while retargeting animations afterward
  * (that phase has no measurable byte size). */
 const loadProgress = ref<number | null>(0)
@@ -40,6 +50,20 @@ const currentVrm = shallowRef<VRM | null>(null)
 const driver = shallowRef<AvatarDriver | null>(null)
 const facial = shallowRef<FacialDriver | null>(null)
 const eyes = shallowRef<EyeSaccadeDriver | null>(null)
+const p2l = shallowRef<P2lRenderer | null>(null)
+
+/**
+ * Which renderer draws this Stage. `p2lrt` requires both the user flag and a
+ * server-supplied `avatar_model` of that kind; anything else is the legacy VRM
+ * path, which keeps its exact behaviour.
+ */
+const rendererKind = computed<'vrm' | 'p2lrt'>(() =>
+  settings.avatarRenderer === 'p2lrt' && avatar.avatarModel?.kind === 'p2lrt' ? 'p2lrt' : 'vrm',
+)
+
+let loadSequence = 0
+let rigSequence = 0
+let loadedRigUrl: string | null = null
 
 async function loadBlendshapeMap(modelUrl: string): Promise<BlendshapeMap> {
   try {
@@ -55,8 +79,6 @@ async function loadBlendshapeMap(modelUrl: string): Promise<BlendshapeMap> {
 }
 
 const { width, height } = useElementSize(containerRef)
-
-let loadSequence = 0
 
 async function switchModel(url: string): Promise<void> {
   const sceneHost = host.value
@@ -120,6 +142,69 @@ async function switchModel(url: string): Promise<void> {
   }
 }
 
+// ── p2lrt rig lifecycle ──────────────────────────────────────────────────────
+
+function disposeRig(): void {
+  rigSequence++
+  p2l.value?.dispose()
+  p2l.value = null
+  loadedRigUrl = null
+  rigLoading.value = false
+  if (window.__stage)
+    delete window.__stage.p2l
+}
+
+async function ensureRig(model: AvatarModelMessage): Promise<void> {
+  const canvas = p2lCanvasRef.value
+  if (!canvas)
+    return
+  if (p2l.value && loadedRigUrl === model.url) {
+    p2l.value.updateMaps(model.clip_map, model.expression_map)
+    return
+  }
+  const seq = ++rigSequence
+  rigLoading.value = true
+  loadError.value = null
+  loadLabel.value = 'loading rig…'
+  try {
+    const renderer = await createP2lRenderer(canvas, {
+      playerUrl: joinAssetUrl(import.meta.env.BASE_URL, 'p2l/p2l.js'),
+      wasmUrl: joinAssetUrl(import.meta.env.BASE_URL, 'p2l/p2l_runtime.wasm'),
+      rigUrl: model.url,
+      clipMap: model.clip_map,
+      expressionMap: model.expression_map,
+    })
+    if (seq !== rigSequence) {
+      // A newer rig swap superseded this load.
+      renderer.dispose()
+      return
+    }
+    p2l.value?.dispose()
+    p2l.value = renderer
+    loadedRigUrl = model.url
+    renderer.playState(avatar.avatarClip?.state ?? 'idle')
+    renderer.setExpressions(avatar.avatarExpressions)
+    if (window.__stage)
+      window.__stage.p2l = renderer
+  }
+  catch (err) {
+    if (seq === rigSequence)
+      loadError.value = err instanceof Error ? err.message : String(err)
+  }
+  finally {
+    if (seq === rigSequence)
+      rigLoading.value = false
+  }
+}
+
+/** Keep the active renderer in sync with the flag + the server's model. */
+function syncRenderer(): void {
+  if (rendererKind.value === 'p2lrt' && avatar.avatarModel)
+    void ensureRig(avatar.avatarModel)
+  else
+    disposeRig()
+}
+
 onMounted(async () => {
   const canvas = canvasRef.value
   if (!canvas)
@@ -135,6 +220,9 @@ onMounted(async () => {
     facial.value?.update(delta)
     eyes.value?.update(delta)
     currentVrm.value?.update(delta)
+    // The p2l player self-drives its own frame loop; the host only feeds it
+    // the neutral lip-sync scalar from the audio analyser.
+    p2l.value?.setLipSync(lipLevelFromVisemes(audio.sampleVisemes()))
   })
 
   connection.connect()
@@ -152,6 +240,39 @@ onMounted(async () => {
     if (state.face_values)
       avatar.faceValues = state.face_values
 
+    // Renderer-neutral late join: the state endpoint reports the active rig and
+    // its clip alongside the VRM fields. Seed it only if the socket hasn't
+    // already delivered a fresher model.
+    const rig = state.avatar?.avatar_model
+    if (!avatar.avatarModel && rig?.kind === 'p2lrt' && rig.url) {
+      const model: AvatarModelMessage = {
+        type: 'avatar_model',
+        kind: rig.kind,
+        name: rig.name ?? '',
+        url: rig.url,
+        clip_map: rig.clip_map ?? {},
+        expression_map: rig.expression_map ?? {},
+        ...(rig.hash ? { hash: rig.hash } : {}),
+        restore: true,
+      }
+      avatar.handleMessage(model)
+      const clip = state.avatar?.avatar_clip
+      if (clip) {
+        avatar.handleMessage({
+          type: 'avatar_clip',
+          state: clip.state,
+          clip_id: clip.clip_id,
+          started_at: clip.started_at,
+          layer: clip.layer,
+          restore: true,
+        })
+      }
+      for (const expression of state.avatar?.avatar_expressions ?? [])
+        avatar.handleMessage({ type: 'avatar_expression', id: expression.id, intensity: expression.intensity, restore: true })
+    }
+
+    syncRenderer()
+
     // Late join mid-utterance: replay the current TTS clip seeked to where
     // the server says it is (may be blocked by autoplay policy until the
     // first user gesture — that's fine, the next utterance will play).
@@ -164,13 +285,33 @@ onMounted(async () => {
     }
   }
   catch (err) {
-    loadError.value = `Backend unreachable: ${err instanceof Error ? err.message : err}`
+    loadError.value = `Backend unreachable: ${err instanceof Error ? err.message : String(err)}`
+    syncRenderer()
   }
 })
 
 watch(() => avatar.model?.url, (url) => {
-  if (url)
+  // The legacy VRM path only runs when it is the selected renderer.
+  if (url && rendererKind.value === 'vrm')
     void switchModel(url)
+})
+
+watch([() => avatar.avatarModel, () => settings.avatarRenderer], () => {
+  syncRenderer()
+})
+
+watch(rendererKind, (kind) => {
+  if (kind === 'vrm' && avatar.model?.url && !currentVrm.value)
+    void switchModel(avatar.model.url)
+})
+
+watch(() => avatar.avatarClip, (event) => {
+  if (event)
+    p2l.value?.applyClipEvent(event)
+})
+
+watch(() => avatar.avatarExpressions, (expressions) => {
+  p2l.value?.setExpressions(expressions)
 })
 
 watch(() => avatar.animationEvent, (event) => {
@@ -202,6 +343,7 @@ watch([width, height], ([w, h]) => {
 
 onBeforeUnmount(() => {
   loadSequence++
+  disposeRig()
   driver.value?.dispose()
   driver.value = null
   facial.value?.dispose()
@@ -220,8 +362,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="containerRef" class="relative h-full w-full">
-    <canvas ref="canvasRef" class="block h-full w-full" />
-    <LoadingScreen v-if="modelLoading" :progress="loadProgress" :label="loadLabel" />
+    <canvas ref="canvasRef" v-show="rendererKind !== 'p2lrt'" class="block h-full w-full" />
+    <canvas ref="p2lCanvasRef" v-show="rendererKind === 'p2lrt'" class="absolute inset-0 block h-full w-full" />
+    <LoadingScreen v-if="modelLoading || rigLoading" :progress="loadProgress" :label="loadLabel" />
     <div
       v-if="loadError"
       class="absolute bottom-4 left-1/2 max-w-lg -translate-x-1/2 rounded-lg bg-red-900/80 px-4 py-2 text-sm text-red-100"
