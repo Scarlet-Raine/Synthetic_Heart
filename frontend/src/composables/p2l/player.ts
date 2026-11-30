@@ -142,7 +142,12 @@ export class P2lRenderer {
 
   /** Push the neutral 0..1 lip-sync scalar to the runtime. */
   setLipSync(level: number): void {
-    this.player.lipSync(clampLipLevel(level))
+    const value = clampLipLevel(level)
+    this.player.lipSync(value)
+    // Some exports ship a mouth warp but no parameter with the LipSync role;
+    // p2l_lip_sync is then a no-op. Drive the standard Cubism mouth parameter
+    // as well so those rigs still talk. Harmless when the role is present.
+    this.player.setParameter('ParamMouthOpenY', value)
   }
 
   lookAt(x: number, y: number): void {
