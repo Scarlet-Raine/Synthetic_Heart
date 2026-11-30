@@ -31,8 +31,8 @@ export const useSettingsStore = defineStore('settings', () => {
   )
   /** Local rig used when p2lrt is selected and the server sends no avatar_model. */
   const p2lRigUrl = useLocalStorage(
-    'synth-stage/p2l-rig-url',
-    '/stage/p2l/2b.p2lrt',
+    'synth-stage/p2l-rig-url-v2',
+    '/stage/p2l/avatar.p2lrt',
   )
 
   watchEffect(() => {

@@ -62,7 +62,7 @@ const presets = Object.keys(CAMERA_PRESETS) as Array<keyof typeof CAMERA_PRESETS
           v-model.trim="settings.p2lRigUrl"
           type="text"
           aria-label="Rig URL"
-          placeholder="/stage/p2l/2b.p2lrt"
+          placeholder="/stage/p2l/avatar.p2lrt"
           class="w-full rounded-lg bg-white/10 px-2 py-1.5 text-xs text-white placeholder:text-white/30 focus:outline-none focus:ring-1 focus:ring-primary-400"
         >
       </section>
