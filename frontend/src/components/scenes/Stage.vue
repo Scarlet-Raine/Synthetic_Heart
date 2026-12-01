@@ -96,6 +96,7 @@ watch(
 let loadSequence = 0
 let rigSequence = 0
 let loadedRigUrl: string | null = null
+let p2lIdleTime = 0
 
 async function loadBlendshapeMap(modelUrl: string): Promise<BlendshapeMap> {
   try {
@@ -255,6 +256,14 @@ onMounted(async () => {
     // The p2l player self-drives its own frame loop; the host only feeds it
     // the neutral lip-sync scalar from the audio analyser.
     p2l.value?.setLipSync(lipLevelFromVisemes(audio.sampleVisemes()))
+    // The export has body deformers but no idle clip drives them, so without
+    // this the skirt, legs and hands stay frozen. Small angles keep it calm.
+    if (p2l.value && rendererKind.value === 'p2lrt') {
+      p2lIdleTime += delta
+      p2l.value.setParameter('ParamBodyAngleX', Math.sin(p2lIdleTime * 0.8) * 2)
+      p2l.value.setParameter('ParamBodyAngleY', Math.sin(p2lIdleTime * 0.55) * 1.5)
+      p2l.value.setParameter('ParamBreath', (Math.sin(p2lIdleTime * 1.1) + 1) * 0.2)
+    }
   })
 
   connection.connect()
