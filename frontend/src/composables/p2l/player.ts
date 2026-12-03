@@ -29,6 +29,8 @@ export interface P2LPlayerHandle {
   readonly expressions: string[]
   readonly width: number
   readonly height: number
+  /** Native view transform in CSS pixels, used for zoom and pan. */
+  view: { zoom: number, x: number, y: number }
   play: (id: string | null) => void
   expression: (id: string | null) => void
   lipSync: (level: number) => void
@@ -90,6 +92,13 @@ export class P2lRenderer {
     return this.player.height
   }
 
+  /** Apply a native zoom/pan transform without upscaling the rendered canvas. */
+  setView(zoom: number, x: number, y: number): void {
+    this.player.view.zoom = zoom
+    this.player.view.x = x
+    this.player.view.y = y
+  }
+
   /** Replace the maps when a new `avatar_model` arrives for the same rig. */
   updateMaps(clipMap: Record<string, string>, expressionMap: Record<string, string>): void {
     this.clipMap = clipMap
@@ -144,6 +153,12 @@ export class P2lRenderer {
   setLipSync(level: number): void {
     const value = clampLipLevel(level)
     this.player.lipSync(value)
+    // lipSync() re-enables BLINK | BREATH | LOOK | LIP_SYNC internally.
+    // BLINK does not drive this rig's eye-opacity channels, and BREATH drives
+    // ParamAngleX/Y/Z into a large head sway that separates the jaw from the
+    // neck (the head and neck deformers rotate about different pivots). Keep
+    // LOOK and LIP_SYNC only, so Stage owns blinking and the gentle body idle.
+    this.player.behaviors(4 | 8)
     // Some exports ship a mouth warp but no parameter with the LipSync role;
     // p2l_lip_sync is then a no-op. Drive the standard Cubism mouth parameter
     // as well so those rigs still talk. Harmless when the role is present.

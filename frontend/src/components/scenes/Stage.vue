@@ -40,6 +40,168 @@ const rigLoading = ref(false)
 const loadProgress = ref<number | null>(0)
 const loadLabel = ref('summoning…')
 
+/** Stage zoom/pan for the p2l renderer. VRM keeps its OrbitControls. */
+const stageZoom = ref(1)
+const stagePan = ref({ x: 0, y: 0 })
+const stagePointers = new Map<number, { x: number, y: number }>()
+const stageDrag = ref<{ id: number, x: number, y: number, panX: number, panY: number } | null>(null)
+const stagePinch = ref<{
+  startDist: number
+  startZoom: number
+  startPan: { x: number, y: number }
+  startMid: { x: number, y: number }
+} | null>(null)
+const stageDragging = computed(() => stageDrag.value !== null || stagePinch.value !== null)
+const lastTap = ref<{ time: number, x: number, y: number } | null>(null)
+
+function applyStageView(): void {
+  p2l.value?.setView(stageZoom.value, stagePan.value.x, stagePan.value.y)
+}
+
+function clampZoom(value: number): number {
+  return Math.min(6, Math.max(0.5, value))
+}
+
+/** Keep the point under `anchor` fixed while zoom changes. */
+function anchoredPan(
+  anchor: { x: number, y: number },
+  before: number,
+  after: number,
+  base: { x: number, y: number },
+): { x: number, y: number } {
+  const rect = containerRef.value?.getBoundingClientRect()
+  if (!rect) return { ...base }
+  const sx = anchor.x - (rect.left + rect.width / 2)
+  const sy = anchor.y - (rect.top + rect.height / 2)
+  const ratio = after / before
+  return {
+    x: sx - (sx - base.x) * ratio,
+    y: sy - (sy - base.y) * ratio,
+  }
+}
+
+function pointerMidpoint(): { x: number, y: number } {
+  const pts = [...stagePointers.values()]
+  const a = pts[0]!
+  const b = pts[1]!
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+}
+
+function pointerDistance(): number {
+  const pts = [...stagePointers.values()]
+  const a = pts[0]!
+  const b = pts[1]!
+  return Math.hypot(a.x - b.x, a.y - b.y)
+}
+
+function onStageWheel(event: WheelEvent): void {
+  if (rendererKind.value !== 'p2lrt') return
+  event.preventDefault()
+  const before = stageZoom.value
+  const after = clampZoom(before * Math.exp(-event.deltaY * 0.0015))
+  if (after === before) return
+  stagePan.value = anchoredPan({ x: event.clientX, y: event.clientY }, before, after, stagePan.value)
+  stageZoom.value = after
+  applyStageView()
+}
+
+function onStagePointerDown(event: PointerEvent): void {
+  if (rendererKind.value !== 'p2lrt' || (event.pointerType === 'mouse' && event.button !== 0)) return
+  event.preventDefault()
+  stagePointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  const target = event.currentTarget as HTMLElement
+  try { target.setPointerCapture(event.pointerId) } catch { /* capture is best effort */ }
+  if (stagePointers.size >= 2) {
+    lastTap.value = null
+    stagePinch.value = {
+      startDist: pointerDistance(),
+      startZoom: stageZoom.value,
+      startPan: { ...stagePan.value },
+      startMid: pointerMidpoint(),
+    }
+    stageDrag.value = null
+  }
+  else if (stagePointers.size === 1) {
+    stageDrag.value = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      panX: stagePan.value.x,
+      panY: stagePan.value.y,
+    }
+    stagePinch.value = null
+  }
+}
+
+function onStagePointerMove(event: PointerEvent): void {
+  if (!stagePointers.has(event.pointerId)) return
+  event.preventDefault()
+  stagePointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  if (stagePinch.value && stagePointers.size >= 2) {
+    const mid = pointerMidpoint()
+    const after = clampZoom(stagePinch.value.startZoom * (pointerDistance() / stagePinch.value.startDist))
+    const base = anchoredPan(stagePinch.value.startMid, stagePinch.value.startZoom, after, stagePinch.value.startPan)
+    stagePan.value = {
+      x: base.x + (mid.x - stagePinch.value.startMid.x),
+      y: base.y + (mid.y - stagePinch.value.startMid.y),
+    }
+    stageZoom.value = after
+    applyStageView()
+    return
+  }
+  const drag = stageDrag.value
+  if (drag && drag.id === event.pointerId) {
+    stagePan.value = {
+      x: drag.panX + event.clientX - drag.x,
+      y: drag.panY + event.clientY - drag.y,
+    }
+    applyStageView()
+  }
+}
+
+function onStagePointerUp(event: PointerEvent): void {
+  if (!stagePointers.has(event.pointerId)) return
+  stagePointers.delete(event.pointerId)
+  const target = event.currentTarget as HTMLElement
+  try { if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId) } catch { /* best effort */ }
+  if (event.type === 'pointerup' && event.pointerType === 'touch' && !stagePinch.value) {
+    const now = Date.now()
+    const last = lastTap.value
+    if (last && now - last.time < 450 && Math.hypot(event.clientX - last.x, event.clientY - last.y) < 28) {
+      resetStageView()
+      lastTap.value = null
+    }
+    else {
+      lastTap.value = { time: now, x: event.clientX, y: event.clientY }
+    }
+  }
+  if (stagePointers.size >= 2) {
+    lastTap.value = null
+    stagePinch.value = {
+      startDist: pointerDistance(),
+      startZoom: stageZoom.value,
+      startPan: { ...stagePan.value },
+      startMid: pointerMidpoint(),
+    }
+    stageDrag.value = null
+  }
+  else if (stagePointers.size === 1) {
+    const [id, pt] = [...stagePointers.entries()][0]!
+    stageDrag.value = { id, x: pt.x, y: pt.y, panX: stagePan.value.x, panY: stagePan.value.y }
+    stagePinch.value = null
+  }
+  else {
+    stageDrag.value = null
+    stagePinch.value = null
+  }
+}
+
+function resetStageView(): void {
+  stageZoom.value = 1
+  stagePan.value = { x: 0, y: 0 }
+  applyStageView()
+}
+
 const audio = useAudioStore()
 const avatar = useAvatarStore()
 const connection = useConnectionStore()
@@ -97,6 +259,56 @@ let loadSequence = 0
 let rigSequence = 0
 let loadedRigUrl: string | null = null
 let p2lIdleTime = 0
+
+// The PSD2Live runtime BLINK behaviour does not drive this rig's eye-opacity
+// channels, so Stage owns blinking with the standard Cubism eye parameters.
+const P2L_BLINK_CLOSE_S = 0.08
+const P2L_BLINK_HOLD_S = 0.04
+const P2L_BLINK_OPEN_S = 0.1
+let p2lBlinkNextIn = 2.5 + Math.random() * 3.5
+let p2lBlinkPhase: 'idle' | 'close' | 'hold' | 'open' = 'idle'
+let p2lBlinkPhaseTime = 0
+
+function updateP2lBlink(delta: number): void {
+  const renderer = p2l.value
+  if (!renderer || rendererKind.value !== 'p2lrt')
+    return
+  let openness = 1
+  if (p2lBlinkPhase === 'idle') {
+    p2lBlinkNextIn -= delta
+    if (p2lBlinkNextIn <= 0) {
+      p2lBlinkPhase = 'close'
+      p2lBlinkPhaseTime = 0
+    }
+  }
+  else {
+    p2lBlinkPhaseTime += delta
+    if (p2lBlinkPhase === 'close') {
+      openness = Math.max(0, 1 - p2lBlinkPhaseTime / P2L_BLINK_CLOSE_S)
+      if (p2lBlinkPhaseTime >= P2L_BLINK_CLOSE_S) {
+        p2lBlinkPhase = 'hold'
+        p2lBlinkPhaseTime = 0
+      }
+    }
+    else if (p2lBlinkPhase === 'hold') {
+      openness = 0
+      if (p2lBlinkPhaseTime >= P2L_BLINK_HOLD_S) {
+        p2lBlinkPhase = 'open'
+        p2lBlinkPhaseTime = 0
+      }
+    }
+    else {
+      openness = Math.min(1, p2lBlinkPhaseTime / P2L_BLINK_OPEN_S)
+      if (p2lBlinkPhaseTime >= P2L_BLINK_OPEN_S) {
+        p2lBlinkPhase = 'idle'
+        p2lBlinkPhaseTime = 0
+        p2lBlinkNextIn = 2.5 + Math.random() * 3.5
+      }
+    }
+  }
+  renderer.setParameter('ParamEyeLOpen', openness)
+  renderer.setParameter('ParamEyeROpen', openness)
+}
 
 async function loadBlendshapeMap(modelUrl: string): Promise<BlendshapeMap> {
   try {
@@ -215,6 +427,7 @@ async function ensureRig(model: AvatarModelMessage): Promise<void> {
     p2l.value?.dispose()
     p2l.value = renderer
     loadedRigUrl = model.url
+    applyStageView()
     renderer.playState(avatar.avatarClip?.state ?? 'idle')
     renderer.setExpressions(avatar.avatarExpressions)
     if (window.__stage)
@@ -257,12 +470,16 @@ onMounted(async () => {
     // the neutral lip-sync scalar from the audio analyser.
     p2l.value?.setLipSync(lipLevelFromVisemes(audio.sampleVisemes()))
     // The export has body deformers but no idle clip drives them, so without
-    // this the skirt, legs and hands stay frozen. Small angles keep it calm.
+    // this the skirt, legs and hands stay frozen. Keep it gentle: the head and
+    // neck deformers rotate about different pivots, so ParamBodyAngleX and the
+    // runtime BREATH sway (ParamAngleX/Y/Z) slide the jaw off the neck.
+    // ParamBodyAngleY and ParamBreath move head and neck together.
     if (p2l.value && rendererKind.value === 'p2lrt') {
       p2lIdleTime += delta
-      p2l.value.setParameter('ParamBodyAngleX', Math.sin(p2lIdleTime * 0.8) * 2)
+      p2l.value.setParameter('ParamBodyAngleX', 0)
       p2l.value.setParameter('ParamBodyAngleY', Math.sin(p2lIdleTime * 0.55) * 1.5)
       p2l.value.setParameter('ParamBreath', (Math.sin(p2lIdleTime * 1.1) + 1) * 0.2)
+      updateP2lBlink(delta)
     }
   })
 
@@ -404,7 +621,36 @@ onBeforeUnmount(() => {
 <template>
   <div ref="containerRef" class="relative h-full w-full">
     <canvas ref="canvasRef" v-show="rendererKind !== 'p2lrt'" class="block h-full w-full" />
-    <canvas ref="p2lCanvasRef" v-show="rendererKind === 'p2lrt'" class="absolute inset-0 block h-full w-full" />
+    <div
+      v-show="rendererKind === 'p2lrt'"
+      class="stage-zoom-layer absolute inset-0"
+      :class="{ 'stage-dragging': stageDragging }"
+      @wheel="onStageWheel"
+      @pointerdown="onStagePointerDown"
+      @pointermove="onStagePointerMove"
+      @pointerup="onStagePointerUp"
+      @pointercancel="onStagePointerUp"
+      @dblclick="resetStageView"
+    >
+      <canvas ref="p2lCanvasRef" class="block h-full w-full" />
+    </div>
+    <div
+      v-if="rendererKind === 'p2lrt'"
+      class="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-2 rounded-md bg-slate-950/70 px-2 py-1 text-xs text-slate-200 sm:left-auto sm:right-3 sm:top-auto sm:bottom-3"
+    >
+      <span>
+        {{ Math.round(stageZoom * 100) }}%
+        <span class="hidden sm:inline"> · wheel/pinch to zoom · drag to pan</span>
+      </span>
+      <button
+        type="button"
+        class="pointer-events-auto rounded bg-slate-800 px-1.5 py-0.5 text-slate-100 hover:bg-slate-700"
+        aria-label="Reset stage zoom"
+        @click.stop="resetStageView"
+      >
+        reset
+      </button>
+    </div>
     <LoadingScreen v-if="modelLoading || rigLoading" :progress="loadProgress" :label="loadLabel" />
     <div
       v-if="loadError"
@@ -416,6 +662,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.stage-zoom-layer {
+  cursor: grab;
+  touch-action: none;
+}
+
+.stage-zoom-layer.stage-dragging {
+  cursor: grabbing;
+}
+
 .fade-enter-active,
 .fade-leave-active {
   transition: opacity 0.3s ease;
