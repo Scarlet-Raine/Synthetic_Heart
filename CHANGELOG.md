@@ -1,3 +1,13 @@
+### fix(endpoints): Chutes honours the thinking-off setting via chat_template_kwargs
+
+**Before.** The internal ``enable_thinking`` alias was translated to a thinking override only for Venice (``venice_parameters.disable_thinking``). For every other OpenAI-compatible endpoint, including Chutes, ``_resolve_disable_thinking`` computed ``disabled=True`` and then sent nothing, so a reasoning-capable chute ran with its own default: thinking ON. Chutes reasoning chutes (GLM-5.x, Qwen, DeepSeek, Kimi) default thinking on; vLLM's per-request switch is ``chat_template_kwargs``, not a top-level key. A trace with model ``dealignai/GLM-5.3-Flash-UNCENSORED-TEE`` showed a 10k-char ``reasoning`` field, 2479 completion tokens and 36 s latency with thinking off.
+
+**Now.** ``OpenAICompatAdapter._is_chutes_endpoint`` recognizes the Chutes provider tag or host, and ``_resolve_disable_thinking`` injects ``chat_template_kwargs`` with both ``enable_thinking`` and ``thinking`` derived from SyntH's setting (false by default, true on opt-in). The two spellings cover GLM/Qwen and Kimi/MiMo/DeepSeek templates and are normalized by the gateway; an explicit ``chat_template_kwargs`` from extra config is never overwritten. The control is inside the SDK payload, so it travels through the E2E transport as well. Langfuse logs the raw response body, so its ``reasoning`` field stays visible even though the assistant content is read from ``content``.
+
+**Not changed.** Venice keeps its nested ``venice_parameters`` envelope and model-suffix fallback; other providers keep their existing behaviour. Diagnosis of trace ``061f2da0`` also showed no ``PUT /api/external-endpoints/*`` since the endpoint was added and the row still has ``chutes_e2ee: false``, so no live turn had actually used E2E; that is a save/restart step for the owner, not a code defect.
+
+**Location.** `core/external_endpoints/adapters/openai_compat.py`, `tests/test_chutes_e2ee.py`, `docs/external_endpoints.rst`.
+
 ### feat(deps): chutes-e2ee is a locked uv dependency, with a compatible pqcrypto and an api-base override
 
 **Before.** E2E needed a manual `.venv/Scripts/python.exe -m pip install chutes-e2ee`, which fails here: the uv-managed venv has no pip. `chutes-e2ee` was deliberately left out of `pyproject.toml` to avoid lock churn, so the WebUI encryption toggle could not work on a normal `uv run` launch.
