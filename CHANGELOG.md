@@ -1,3 +1,15 @@
+### fix(endpoints): a failed ping no longer deregisters the cortex engine
+
+**Before.** `probe_endpoint` set `capabilities["cortex"] = False` whenever the ping step timed out or raised, and `set_probe_result` persisted it. `_sync_registries` then saw `cortex=False` and never registered the bridge, so a single transient connection error removed the engine from the Cortex selector permanently. Enabling/disabling the endpoint does not re-probe, so the row stayed `enabled: true` with `probe_status: success` while the engine was absent. This is what happened after the E2E discovery failure: the row still said Chutes, but `BASE_CORTEX` pointed at an engine that was no longer registered, startup printed "Cortex engine 'Chutes' is not available", and the WebUI dropdown fell back to a local endpoint.
+
+**Now.** `ProbeResult.ping_inconclusive` is set when the ping times out or raises; the probe leaves the detected cortex capability intact, and `set_probe_result` merges the previously stored `cortex` value into the persisted capabilities instead of writing False. A definitive `(False, reason)` from `ping_test` still persists `cortex: False`. `_run_auto_probe` forwards the flag. No startup re-probe storm, no change to other providers' probe behaviour.
+
+**Verified.** Triggered the WebUI probe on endpoint 17: status `success`, `cortex: true`, 27 models, and `'Chutes' registered as Cortex engine` with `Switching Cortex ... to Chutes`. `/api/components` now reports `active_engine: Chutes` with Chutes in the engine list. 165 focused tests pass, including a new inconclusive-ping test and a persistence test that the stored cortex verdict survives.
+
+**Not changed.** The endpoint row, key and E2E toggle were left as configured. No push.
+
+**Location.** `core/external_endpoints/probe.py`, `core/external_endpoints/registry.py`, `core/webui.py`, `docs/external_endpoints.rst`, `tests/test_external_endpoints_probe.py`, `tests/test_ext_model_persistence.py`.
+
 ### fix(endpoints): E2E discovery reads the catalogue where Chutes actually publishes it
 
 **Before.** With the toggle on, the first ping died in 2.3 s with `APIConnectionError('Connection error.')` (trace `363eed43`, `engine=chutes_e2ee:Chutes`), the probe reported `cortex=False`, and subsequent turns unregistered the engine. `chutes-e2ee` 0.1.0 uses one `api_base` for discovery and invocation: its default `https://api.chutes.dev` answers with a TLS certificate hostname mismatch, `api.chutes.ai/v1/models` returns 404 even with a valid key, and `llm.chutes.ai/e2e/...` returns 404. No single host serves all three endpoints.
