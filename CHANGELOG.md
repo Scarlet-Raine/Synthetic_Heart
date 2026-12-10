@@ -1,3 +1,15 @@
+### feat(deps): chutes-e2ee is a locked uv dependency, with a compatible pqcrypto and an api-base override
+
+**Before.** E2E needed a manual `.venv/Scripts/python.exe -m pip install chutes-e2ee`, which fails here: the uv-managed venv has no pip. `chutes-e2ee` was deliberately left out of `pyproject.toml` to avoid lock churn, so the WebUI encryption toggle could not work on a normal `uv run` launch.
+
+**Now.** `pyproject.toml` declares `chutes-e2ee>=0.1.0` and `pqcrypto<1`, and `uv.lock` pins `chutes-e2ee 0.1.0` + `pqcrypto 0.4.0` (63 added lines). The pin is required: 0.1.0 imports `pqcrypto.kem.ml_kem_768.decrypt`, removed by the pqcrypto 1.0.0 rewrite; an unpinned resolution installed a package that could not be imported. `uv run --frozen` / `uv sync --frozen` now install the working pair on every launch. `e2ee_transport_available()` performs a real import rather than `find_spec`, so a broken transitive dependency produces the readable probe refusal instead of a confusing transport error, and the hint now points at `uv sync --frozen`. `build_async_e2ee_transport` accepts an `api_base`, plumbed from `extra_config.chutes_e2ee_api_base` through `get_adapter_for_endpoint`, because 0.1.0 defaults discovery to `https://api.chutes.dev` (certificate/principal mismatch observed from this host).
+
+**Verified.** In a fresh `UV_PROJECT_ENVIRONMENT`, `uv run --frozen python -c ...` installed the pair, imported `AsyncChutesE2EETransport`, and built `AsyncOpenAI` at `https://llm.chutes.ai/v1/`. Against the live public `GET /v1/models` (27 models, 19 with `confidential_compute: true`), the pinned model parses as TEE and passes `validate_e2ee_model`. 27 Chutes tests plus the related endpoint suites pass. `uv lock --check` is clean.
+
+**Not changed.** E2E stays opt-in and off by default. No manual pip step remains; no push.
+
+**Location.** `pyproject.toml`, `uv.lock`, `core/external_endpoints/chutes_e2ee.py`, `core/external_endpoints/adapters/chutes_e2ee_adapter.py`, `core/external_endpoints/probe.py`, `docs/external_endpoints.rst`, `tests/test_chutes_e2ee.py`.
+
 ### fix(endpoints): the E2E capability probe never sends a plaintext prompt
 
 **Before.** `OpenAICompatAdapter.probe_capabilities` falls back to raw `aiohttp` POSTs of an image with a prompt, a TTS "test" string and an STT form when a provider declares no capability metadata. With the Chutes encryption toggle on, those probes would have gone out unencrypted to the gateway (and could reach a Standard Model), even though chat, vision and the ping used the encrypted transport.

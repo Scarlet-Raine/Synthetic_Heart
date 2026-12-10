@@ -124,6 +124,7 @@ def get_adapter_for_endpoint(
                     timeout=timeout,
                     models_metadata=endpoint.models_metadata,
                     pinned_model=pinned_model(extra),
+                    e2ee_api_base=extra.get("chutes_e2ee_api_base"),
                 )
         return OpenAICompatAdapter(
             base_url=endpoint.base_url,
@@ -232,6 +233,7 @@ def get_adapter_for_endpoint(
                         timeout=timeout,
                         models_metadata=endpoint.models_metadata,
                         pinned_model=pinned_model(extra),
+                        e2ee_api_base=extra.get("chutes_e2ee_api_base"),
                     )
             return OpenAICompatAdapter(
                 base_url=endpoint.base_url,
