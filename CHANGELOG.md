@@ -1,3 +1,13 @@
+### feat(config): Chutes env vars, docs and a smoke client for the pinned TEE model
+
+**Before.** No `CHUTES_*` variables existed in `.env.example`, the config registry or the environment-variable docs, and there was no repo-local client to verify a Chutes key, a plain turn, an image turn or the E2E path.
+
+**Now.** `.env.example` and `core/config.py` register `CHUTES_API_KEY` (env-only: sensitive, hidden, read-only, empty default), `CHUTES_MODEL` (the exact pinned id) and `CHUTES_BASE_URL` (`https://llm.chutes.ai/v1`). `docs/compose_env_vars.rst` documents the three; `docs/external_endpoints.rst` has a **Chutes (TEE)** section covering the WebUI wizard, the E2E toggle, the optional `chutes-e2ee` install, the `confidential_compute` startup check, alias/proxy guardrails, attestation caveat, vision shapes and published rates. `scripts/chutes_client.py` is the ready-made smoke client (`--balance`, `--prompt`, `--image`, `--e2e`, `--raw-base64`); it reads `CHUTES_API_KEY` from the environment and never contains a key.
+
+**Not changed.** The optional `chutes-e2ee` package is not a base dependency; E2E is off by default and needs an install into the instance venv.
+
+**Location.** `.env.example`, `core/config.py`, `docs/compose_env_vars.rst`, `docs/external_endpoints.rst`, `scripts/chutes_client.py`.
+
 ### feat(endpoints): Chutes E2E capability with TEE guardrails, pinned model and cached-token logging
 
 **Before.** A Chutes endpoint would have run through the generic OpenAI-compatible adapter: no E2E transport, the generic `describe_image`/`ping_test` raw HTTP paths would bypass encryption, `list_models()` could invent a `default` model alias, and `usage` dropped `prompt_tokens_details.cached_tokens` (which the cortex-API logger and Langfuse already know how to read).
