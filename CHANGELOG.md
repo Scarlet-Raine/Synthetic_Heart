@@ -1,3 +1,13 @@
+### feat(webui): Chutes (TEE) is a provider preset with an end-to-end encryption toggle
+
+**Before.** The Add Endpoint wizard had no Chutes card, no way to pin a Chutes model from the preset, and provider-specific form fields understood only text and select inputs, so an opt-in encryption capability could not be offered in the UI.
+
+**Now.** `providers/chutes.json` appears in the preset grid (`Chutes (TEE)`, `https://llm.chutes.ai/v1`, Cortex + Iris, `cpk_` key) and pre-fills the exact pinned model plus an `extra_fields` pair: a **End-to-end encryption (E2EE)** toggle and a **Pinned model** text field. `renderExtraFields`/`collectExtraFields` in `res/synth_webui/js/engines.js` now support `type: "toggle"` as a real boolean checkbox; `res/synth_webui/js/main.js` adds the same `chutes_e2ee` toggle to the structured Engine Configuration editor, gated on `extra_config.provider_id === 'chutes'`. Both toggles write `extra_config.chutes_e2ee`, so the engine can be added and switched to encrypted mode from the WebUI.
+
+**Not changed.** Venice stays in the preset grid and in the config: rollback is one engine-selection change. The encryption toggle is off by default.
+
+**Location.** `providers/chutes.json`, `core/external_endpoints/preset_registry.py`, `res/synth_webui/js/engines.js`, `res/synth_webui/js/main.js`.
+
 ### minor(webui): the Settings search also matches the value a setting holds
 
 **Before.** The search box in Settings looked only at a setting's name, label, description and group, so "500" or "telegram_bot" found nothing unless a name or description happened to contain it.
