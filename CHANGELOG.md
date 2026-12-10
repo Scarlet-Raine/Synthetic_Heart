@@ -1,3 +1,15 @@
+### fix(endpoints): E2E discovery reads the catalogue where Chutes actually publishes it
+
+**Before.** With the toggle on, the first ping died in 2.3 s with `APIConnectionError('Connection error.')` (trace `363eed43`, `engine=chutes_e2ee:Chutes`), the probe reported `cortex=False`, and subsequent turns unregistered the engine. `chutes-e2ee` 0.1.0 uses one `api_base` for discovery and invocation: its default `https://api.chutes.dev` answers with a TLS certificate hostname mismatch, `api.chutes.ai/v1/models` returns 404 even with a valid key, and `llm.chutes.ai/e2e/...` returns 404. No single host serves all three endpoints.
+
+**Now.** `build_async_e2ee_transport` sets `api_base=https://api.chutes.ai` for `/e2e/instances` and `/e2e/invoke`, and replaces `DiscoveryManager._maybe_refresh_model_map_async` so the model-name -> `chute_id` map comes from the public `https://llm.chutes.ai/v1/models` catalogue (which carries `chute_id`). The package's crypto, nonce cache and invoke path are untouched. `extra_config.chutes_e2ee_catalogue_base` can override the catalogue; `chutes_e2ee_api_base` still overrides the invocation host.
+
+**Verified.** With the stored key, discovery resolved `dealignai/GLM-5.3-Flash-UNCENSORED-TEE` to chute `c8fe05ec-...`, fetched a nonce, and completed an encrypted chat: content `pong`, 20 completion tokens, no reasoning (the thinking-off `chat_template_kwargs` also holds on the E2E path). 106 focused tests pass.
+
+**Not changed.** Plain-path behaviour, guardrails, and the fails-closed probe refusal. No push.
+
+**Location.** `core/external_endpoints/chutes_e2ee.py`, `core/external_endpoints/adapters/chutes_e2ee_adapter.py`, `core/external_endpoints/probe.py`, `docs/external_endpoints.rst`, `tests/test_chutes_e2ee.py`.
+
 ### fix(endpoints): Chutes honours the thinking-off setting via chat_template_kwargs
 
 **Before.** The internal ``enable_thinking`` alias was translated to a thinking override only for Venice (``venice_parameters.disable_thinking``). For every other OpenAI-compatible endpoint, including Chutes, ``_resolve_disable_thinking`` computed ``disabled=True`` and then sent nothing, so a reasoning-capable chute ran with its own default: thinking ON. Chutes reasoning chutes (GLM-5.x, Qwen, DeepSeek, Kimi) default thinking on; vLLM's per-request switch is ``chat_template_kwargs``, not a top-level key. A trace with model ``dealignai/GLM-5.3-Flash-UNCENSORED-TEE`` showed a 10k-char ``reasoning`` field, 2479 completion tokens and 36 s latency with thinking off.
