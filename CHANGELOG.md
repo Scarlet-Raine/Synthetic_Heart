@@ -1,3 +1,13 @@
+### fix(endpoints): the E2E capability probe never sends a plaintext prompt
+
+**Before.** `OpenAICompatAdapter.probe_capabilities` falls back to raw `aiohttp` POSTs of an image with a prompt, a TTS "test" string and an STT form when a provider declares no capability metadata. With the Chutes encryption toggle on, those probes would have gone out unencrypted to the gateway (and could reach a Standard Model), even though chat, vision and the ping used the encrypted transport.
+
+**Now.** `ChutesE2EEAdapter.probe_capabilities` derives flags from the probed `/v1/models` metadata only and never calls the raw-HTTP probes; `cortex` is still decided by the encrypted `ping_test`. A regression test asserts `_probe_vision_support` is not reachable under E2E.
+
+**Not changed.** Other providers keep their existing capability probing and fallback behaviour.
+
+**Location.** `core/external_endpoints/adapters/chutes_e2ee_adapter.py`, `tests/test_chutes_e2ee.py`, `docs/external_endpoints.rst`.
+
 ### feat(config): Chutes env vars, docs and a smoke client for the pinned TEE model
 
 **Before.** No `CHUTES_*` variables existed in `.env.example`, the config registry or the environment-variable docs, and there was no repo-local client to verify a Chutes key, a plain turn, an image turn or the E2E path.
