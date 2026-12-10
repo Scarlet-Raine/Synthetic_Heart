@@ -1,3 +1,15 @@
+### feat(webui): reasoning effort is a dropdown, and Chutes models receive it
+
+**Before.** The only thinking control was an "Enable thinking" toggle. It was translated to Venice's nested disable key and, for every other provider, sent nothing when off. It also could not express a level: Chutes reasoning chutes such as GLM-5.3 have thinking always on and accept only `reasoning_effort` (`low|high|max`), so the toggle could neither disable nor soften them. Trace `9c800f7a` shows the result: 2,164 completion tokens and a long `reasoning` field with thinking "off".
+
+**Now.** Engine Configuration renders a **Reasoning effort** dropdown (`Default`, `None`, `Low`, `Medium`, `High`, `Max`) stored as `extra_config.reasoning_effort`. The Cortex bridge passes it to the adapter and keeps the legacy `enable_thinking` alias in sync (`none` → false, any level → true). On Chutes the adapter sends the top-level `reasoning_effort` (medium→high) and `chat_template_kwargs` with both `enable_thinking` and `thinking`; `none` sends only the template switch because always-on models reject no-reasoning. Other OpenAI-compatible endpoints receive `reasoning_effort` directly (`max`→high), Venice keeps its nested disable key, and any provider that rejects the field is retried once without it. The Chutes preset also offers the same dropdown and defaults to `low`.
+
+**Limits, documented.** GLM-5.3 (including `dealignai/GLM-5.3-Flash-UNCENSORED-TEE`) has thinking always on and no disable switch: `None` has no effect there and the model falls back to `max`; `Low` is the lightest level. Chutes' "How to use GLM-5.3" documents low/high/max and states that reasoning cannot be turned off. Live check through E2E: the same "reply pong" prompt used 3 completion tokens at `low` and 7 at `high`, versus hundreds with the previous default.
+
+**Not changed.** Venice's request envelope and its fallback behaviour; the legacy boolean keys still work for endpoints that do not set `reasoning_effort`.
+
+**Location.** `core/external_endpoints/adapters/openai_compat.py`, `core/external_endpoints/bridges/cortex_bridge.py`, `res/synth_webui/js/main.js`, `providers/chutes.json`, `docs/external_endpoints.rst`, `tests/test_chutes_e2ee.py`, `tests/test_external_endpoints_adapter.py`.
+
 ### fix(endpoints): a failed ping no longer deregisters the cortex engine
 
 **Before.** `probe_endpoint` set `capabilities["cortex"] = False` whenever the ping step timed out or raised, and `set_probe_result` persisted it. `_sync_registries` then saw `cortex=False` and never registered the bridge, so a single transient connection error removed the engine from the Cortex selector permanently. Enabling/disabling the endpoint does not re-probe, so the row stayed `enabled: true` with `probe_status: success` while the engine was absent. This is what happened after the E2E discovery failure: the row still said Chutes, but `BASE_CORTEX` pointed at an engine that was no longer registered, startup printed "Cortex engine 'Chutes' is not available", and the WebUI dropdown fell back to a local endpoint.
