@@ -1,3 +1,13 @@
+### feat(endpoints): Chutes E2E capability with TEE guardrails, pinned model and cached-token logging
+
+**Before.** A Chutes endpoint would have run through the generic OpenAI-compatible adapter: no E2E transport, the generic `describe_image`/`ping_test` raw HTTP paths would bypass encryption, `list_models()` could invent a `default` model alias, and `usage` dropped `prompt_tokens_details.cached_tokens` (which the cortex-API logger and Langfuse already know how to read).
+
+**Now.** `core/external_endpoints/chutes_e2ee.py` holds the direct-account decision (base URLs, pinned `dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-TEE`, chute id, rates) and the guardrails: an E2E request fails closed on empty/`default`/`default:latency`/comma-separated aliases, on a model absent from the probed `confidential_compute: true` set (the startup check filters that boolean, never a `-TEE` suffix), and on the prompt-recording research proxy. `ChutesE2EEAdapter` builds `AsyncOpenAI` with `AsyncChutesE2EETransport` (`POST /e2e/invoke`) and routes chat, streaming, vision and the probe ping through it; vision uses the text-first OpenAI message with a data URI, falling back to bare base64 on HTTP 400. `get_adapter_for_endpoint` picks it when `extra_config.chutes_e2ee` is on and reports a readable probe failure when the optional `chutes-e2ee` package is missing. `select_default_model` honors `extra_config.pinned_model` only when the endpoint's own listing contains that exact id, and `set_probe_result` refuses to auto-select a non-TEE model under E2E. `OpenAICompatAdapter` preserves the declared `confidential_compute` boolean in model metadata, captures `cached_tokens`, and labels the cortex-API/Langfuse engine `chutes` / `chutes_e2ee`.
+
+**Not changed.** The plain path stays the default. Other providers keep their existing request and retry behaviour; the new provider tag only changes the log/label for Chutes endpoints.
+
+**Location.** `core/external_endpoints/chutes_e2ee.py`, `core/external_endpoints/adapters/chutes_e2ee_adapter.py`, `core/external_endpoints/adapters/openai_compat.py`, `core/external_endpoints/probe.py`, `core/external_endpoints/registry.py`, `core/external_endpoints/model_choice.py`, `tests/test_chutes_e2ee.py`.
+
 ### feat(webui): Chutes (TEE) is a provider preset with an end-to-end encryption toggle
 
 **Before.** The Add Endpoint wizard had no Chutes card, no way to pin a Chutes model from the preset, and provider-specific form fields understood only text and select inputs, so an opt-in encryption capability could not be offered in the UI.

@@ -89,16 +89,47 @@ def get_adapter_for_endpoint(
 
     if proto == EndpointProtocol.OPENAI:
         from core.external_endpoints.adapters.openai_compat import OpenAICompatAdapter
+        from core.external_endpoints.chutes_e2ee import (
+            e2ee_enabled,
+            is_chutes_endpoint,
+            pinned_model,
+            validate_endpoint_config,
+        )
 
         if not endpoint.base_url:
             raise ValueError(
                 f"[probe] Endpoint '{endpoint.name}' (openai) requires a base_url."
             )
         timeout = float((endpoint.extra_config or {}).get("timeout", 300.0))
+        extra = endpoint.extra_config or {}
+        is_chutes = is_chutes_endpoint(
+            endpoint.base_url, name=endpoint.name, extra_config=extra
+        )
+        if is_chutes:
+            validate_endpoint_config(
+                base_url=endpoint.base_url,
+                extra_config=extra,
+                models_metadata=endpoint.models_metadata,
+            )
+            if e2ee_enabled(extra):
+                # Opt-in E2E: every prompt-carrying path uses the encrypted
+                # transport from chutes-e2ee (see ChutesE2EEAdapter).
+                from core.external_endpoints.adapters.chutes_e2ee_adapter import (
+                    ChutesE2EEAdapter,
+                )
+
+                return ChutesE2EEAdapter(
+                    base_url=endpoint.base_url,
+                    api_key=api_key,
+                    timeout=timeout,
+                    models_metadata=endpoint.models_metadata,
+                    pinned_model=pinned_model(extra),
+                )
         return OpenAICompatAdapter(
             base_url=endpoint.base_url,
             api_key=api_key,
             timeout=timeout,
+            provider_tag="chutes" if is_chutes else "openai_compat",
         )
 
     if proto == EndpointProtocol.GEMINI:
@@ -172,12 +203,41 @@ def get_adapter_for_endpoint(
             from core.external_endpoints.adapters.openai_compat import (
                 OpenAICompatAdapter,
             )
+            from core.external_endpoints.chutes_e2ee import (
+                e2ee_enabled,
+                is_chutes_endpoint,
+                pinned_model,
+                validate_endpoint_config,
+            )
 
             timeout = float((endpoint.extra_config or {}).get("timeout", 60.0))
+            extra = endpoint.extra_config or {}
+            is_chutes = is_chutes_endpoint(
+                endpoint.base_url, name=endpoint.name, extra_config=extra
+            )
+            if is_chutes:
+                validate_endpoint_config(
+                    base_url=endpoint.base_url,
+                    extra_config=extra,
+                    models_metadata=endpoint.models_metadata,
+                )
+                if e2ee_enabled(extra):
+                    from core.external_endpoints.adapters.chutes_e2ee_adapter import (
+                        ChutesE2EEAdapter,
+                    )
+
+                    return ChutesE2EEAdapter(
+                        base_url=endpoint.base_url,
+                        api_key=api_key,
+                        timeout=timeout,
+                        models_metadata=endpoint.models_metadata,
+                        pinned_model=pinned_model(extra),
+                    )
             return OpenAICompatAdapter(
                 base_url=endpoint.base_url,
                 api_key=api_key,
                 timeout=timeout,
+                provider_tag="chutes" if is_chutes else "openai_compat",
             )
         raise ValueError(
             f"[probe] Endpoint '{endpoint.name}' (custom) requires a base_url."
@@ -260,7 +320,10 @@ async def probe_endpoint(endpoint: ExternalEndpoint, api_key: str = "") -> Probe
     # used instead of an arbitrary first-in-list model that may be rate-limited.
     from core.external_endpoints.model_choice import select_default_model
 
-    ping_model = endpoint.default_model or select_default_model(model_infos)
+    ping_model = endpoint.default_model or select_default_model(
+        model_infos,
+        pinned_model=(endpoint.extra_config or {}).get("pinned_model"),
+    )
     ping_task = asyncio.create_task(
         adapter.ping_test(model=ping_model or None, models=model_infos)
     )
