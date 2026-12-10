@@ -1,3 +1,13 @@
+### feat(scene-context): the postflight budget is a dashboard setting, default 10 s
+
+**Before.** The current-scene postflight model call used a hardcoded 5-second budget. On slow or encrypted endpoints that expired routinely, producing 5-second `status=499 "request cancelled"` traces that read like provider failures even though the reply was unaffected.
+
+**Now.** `SCENE_CONTEXT_POSTFLIGHT_TIMEOUT_SECONDS` is a non-advanced number control under Scene Context in the WebUI Dashboard / Control Deck (and the plugin settings), default `10`. The value is persisted in the live DB at `10` and used for both the engine call's `timeout` option and the outer `asyncio.wait_for`, so the old 5 s boundary is gone. The call remains best-effort: expiry cancels it and logs a 499 without failing the turn.
+
+**Not changed.** Scene extraction, injection, expiry and the opt-in switches; no restart-free reload semantics changed (settings take effect on the next hook).
+
+**Location.** `plugins/scene_context/scene_context.py`, `plugins/scene_context/guide.md`, `docs/recon_debrief_hooks.rst`, `tests/test_scene_context_postflight.py`.
+
 ### feat(webui): reasoning effort is a dropdown, and Chutes models receive it
 
 **Before.** The only thinking control was an "Enable thinking" toggle. It was translated to Venice's nested disable key and, for every other provider, sent nothing when off. It also could not express a level: Chutes reasoning chutes such as GLM-5.3 have thinking always on and accept only `reasoning_effort` (`low|high|max`), so the toggle could neither disable nor soften them. Trace `9c800f7a` shows the result: 2,164 completion tokens and a long `reasoning` field with thinking "off".
