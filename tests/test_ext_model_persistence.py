@@ -416,6 +416,7 @@ async def test_run_auto_probe_uses_300_second_default(monkeypatch):
         models_metadata=[],
         ping_echo="pong",
         error_message="",
+        ping_inconclusive=False,
     )
     captured: dict[str, object] = {}
 
@@ -440,6 +441,7 @@ async def test_run_auto_probe_uses_300_second_default(monkeypatch):
         capabilities={"cortex": True},
         models=["gemini-3-flash-preview"],
         models_metadata=[],
+        ping_inconclusive=False,
     )
 
 

@@ -64,6 +64,12 @@ class ProbeResult:
     models_metadata: list[dict] = field(default_factory=list)
     error_message: str = ""
     ping_echo: str = ""
+    # True when the ping step timed out or raised (connection error, TLS error,
+    # capacity error). Such a result says nothing about whether the endpoint
+    # supports cortex, so set_probe_result must not overwrite the stored
+    # ``cortex`` capability with False — doing so unregisters the engine from
+    # every registry until someone manually re-probes it.
+    ping_inconclusive: bool = False
 
 
 def get_adapter_for_endpoint(
@@ -89,16 +95,49 @@ def get_adapter_for_endpoint(
 
     if proto == EndpointProtocol.OPENAI:
         from core.external_endpoints.adapters.openai_compat import OpenAICompatAdapter
+        from core.external_endpoints.chutes_e2ee import (
+            e2ee_enabled,
+            is_chutes_endpoint,
+            pinned_model,
+            validate_endpoint_config,
+        )
 
         if not endpoint.base_url:
             raise ValueError(
                 f"[probe] Endpoint '{endpoint.name}' (openai) requires a base_url."
             )
         timeout = float((endpoint.extra_config or {}).get("timeout", 300.0))
+        extra = endpoint.extra_config or {}
+        is_chutes = is_chutes_endpoint(
+            endpoint.base_url, name=endpoint.name, extra_config=extra
+        )
+        if is_chutes:
+            validate_endpoint_config(
+                base_url=endpoint.base_url,
+                extra_config=extra,
+                models_metadata=endpoint.models_metadata,
+            )
+            if e2ee_enabled(extra):
+                # Opt-in E2E: every prompt-carrying path uses the encrypted
+                # transport from chutes-e2ee (see ChutesE2EEAdapter).
+                from core.external_endpoints.adapters.chutes_e2ee_adapter import (
+                    ChutesE2EEAdapter,
+                )
+
+                return ChutesE2EEAdapter(
+                    base_url=endpoint.base_url,
+                    api_key=api_key,
+                    timeout=timeout,
+                    models_metadata=endpoint.models_metadata,
+                    pinned_model=pinned_model(extra),
+                    e2ee_api_base=extra.get("chutes_e2ee_api_base"),
+                    e2ee_catalogue_base=extra.get("chutes_e2ee_catalogue_base"),
+                )
         return OpenAICompatAdapter(
             base_url=endpoint.base_url,
             api_key=api_key,
             timeout=timeout,
+            provider_tag="chutes" if is_chutes else "openai_compat",
         )
 
     if proto == EndpointProtocol.GEMINI:
@@ -172,12 +211,43 @@ def get_adapter_for_endpoint(
             from core.external_endpoints.adapters.openai_compat import (
                 OpenAICompatAdapter,
             )
+            from core.external_endpoints.chutes_e2ee import (
+                e2ee_enabled,
+                is_chutes_endpoint,
+                pinned_model,
+                validate_endpoint_config,
+            )
 
             timeout = float((endpoint.extra_config or {}).get("timeout", 60.0))
+            extra = endpoint.extra_config or {}
+            is_chutes = is_chutes_endpoint(
+                endpoint.base_url, name=endpoint.name, extra_config=extra
+            )
+            if is_chutes:
+                validate_endpoint_config(
+                    base_url=endpoint.base_url,
+                    extra_config=extra,
+                    models_metadata=endpoint.models_metadata,
+                )
+                if e2ee_enabled(extra):
+                    from core.external_endpoints.adapters.chutes_e2ee_adapter import (
+                        ChutesE2EEAdapter,
+                    )
+
+                    return ChutesE2EEAdapter(
+                        base_url=endpoint.base_url,
+                        api_key=api_key,
+                        timeout=timeout,
+                        models_metadata=endpoint.models_metadata,
+                        pinned_model=pinned_model(extra),
+                        e2ee_api_base=extra.get("chutes_e2ee_api_base"),
+                        e2ee_catalogue_base=extra.get("chutes_e2ee_catalogue_base"),
+                    )
             return OpenAICompatAdapter(
                 base_url=endpoint.base_url,
                 api_key=api_key,
                 timeout=timeout,
+                provider_tag="chutes" if is_chutes else "openai_compat",
             )
         raise ValueError(
             f"[probe] Endpoint '{endpoint.name}' (custom) requires a base_url."
@@ -260,7 +330,10 @@ async def probe_endpoint(endpoint: ExternalEndpoint, api_key: str = "") -> Probe
     # used instead of an arbitrary first-in-list model that may be rate-limited.
     from core.external_endpoints.model_choice import select_default_model
 
-    ping_model = endpoint.default_model or select_default_model(model_infos)
+    ping_model = endpoint.default_model or select_default_model(
+        model_infos,
+        pinned_model=(endpoint.extra_config or {}).get("pinned_model"),
+    )
     ping_task = asyncio.create_task(
         adapter.ping_test(model=ping_model or None, models=model_infos)
     )
@@ -277,6 +350,7 @@ async def probe_endpoint(endpoint: ExternalEndpoint, api_key: str = "") -> Probe
         errors.append(f"capabilities: {exc}")
         log_warning(f"[probe] probe_capabilities failed for '{endpoint.name}': {exc}")
 
+    ping_inconclusive = False
     try:
         ping_ok, ping_echo = await asyncio.wait_for(ping_task, timeout=ping_timeout)
         capabilities["cortex"] = ping_ok
@@ -287,11 +361,14 @@ async def probe_endpoint(endpoint: ExternalEndpoint, api_key: str = "") -> Probe
         message = f"ping: timed out after {ping_timeout:.0f}s"
         errors.append(message)
         log_warning(f"[probe] ping_test timed out for '{endpoint.name}'")
-        capabilities["cortex"] = False
+        # A timeout is not evidence that chat is unsupported. Leave the stored
+        # cortex capability alone so a transient outage cannot deregister the
+        # engine (see ProbeResult.ping_inconclusive).
+        ping_inconclusive = True
     except Exception as exc:
         errors.append(f"ping: {exc}")
         log_warning(f"[probe] ping_test failed for '{endpoint.name}': {exc}")
-        capabilities["cortex"] = False
+        ping_inconclusive = True
 
     if not models and not any(capabilities.values()):
         # Nothing was gathered: every step failed or timed out.  Reporting
@@ -316,4 +393,5 @@ async def probe_endpoint(endpoint: ExternalEndpoint, api_key: str = "") -> Probe
         models_metadata=models_metadata,
         error_message="; ".join(errors),
         ping_echo=ping_echo,
+        ping_inconclusive=ping_inconclusive,
     )
