@@ -11,7 +11,7 @@ Calls one or more external HTTP TTS servers.  Supports two payload styles:
   ``{"text", "reference_id", "format"}`` — used when
   ``HTTP_TTS_REFERENCE_ID`` is set.  The API key is sent as a
   ``Authorization: Bearer`` header and the model tier (e.g.
-  ``s2.1-pro-free``) as a ``model`` header.
+  ``s3-pro-free``) as a ``model`` header.
 
 All settings are registered under the ``http`` component so they surface in
 the WebUI Engines tab inside the Vox → http box.  Failover across a
@@ -85,7 +85,7 @@ def _register_config() -> None:
         label="Model",
         description=(
             "Sent as a 'model' HTTP header when set. Fish Audio model tiers: "
-            "s2.1-pro-free, s2.1-pro, s1."
+            "s3-pro-free, s3-pro, drama-3, s2.1-pro, s2-pro, s1."
         ),
         value_type=str,
         group="plugins",

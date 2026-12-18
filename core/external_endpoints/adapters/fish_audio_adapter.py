@@ -4,13 +4,13 @@
 Fish Audio is a TTS-only provider: the adapter implements ``generate_tts``
 and reports a fixed ``vox`` capability.  Requests use the Fish payload schema
 ``{"text", "reference_id", "format"}`` with the API key sent as an
-``Authorization: Bearer`` header and the model tier (e.g. ``s2.1-pro-free``)
+``Authorization: Bearer`` header and the model tier (e.g. ``s3-pro-free``)
 as a ``model`` header.
 
 Relevant ``extra_config`` keys (set by the provider preset / add-endpoint
 wizard):
 
-* ``tts_model``        — model tier header (default ``s2.1-pro-free``)
+* ``tts_model``        — model tier header (default ``s3-pro-free``)
 * ``tts_output_format``— ``wav`` / ``mp3`` / ``pcm`` payload format
 * ``tts_reference_id`` — cloned/library voice id used as ``reference_id``
 * ``tts_extra_payload``— optional dict merged into the request payload
@@ -33,16 +33,19 @@ from core.external_endpoints.adapters.base import (
 from core.logging_utils import log_warning
 
 DEFAULT_BASE_URL = "https://api.fish.audio/v1/tts"
-DEFAULT_MODEL = "s2.1-pro-free"
+DEFAULT_MODEL = "s3-pro-free"
 
 # Fish Audio model *tiers* (the ``model`` header) — these are synthesis engine
 # tiers, not voices. They are advertised statically to populate the WebUI model
 # dropdown. Actual voices ("reference IDs") are fetched dynamically via the
 # ``GET /model`` voice-listing endpoint (see ``list_speakers``).
 _MODEL_TIERS: tuple[tuple[str, str], ...] = (
-    ("s2.1-pro-free", "Speech 2.1 Pro (free tier)"),
-    ("s2.1-pro", "Speech 2.1 Pro"),
-    ("s1", "Speech 1"),
+    ("s3-pro", "Speech 3 Pro (recommended)"),
+    ("s3-pro-free", "Speech 3 Pro (free tier)"),
+    ("drama-3", "Drama 3 (expressive)"),
+    ("s2.1-pro", "Speech 2.1 Pro (legacy)"),
+    ("s2-pro", "Speech 2 Pro (legacy)"),
+    ("s1", "Speech 1 (deprecated)"),
 )
 
 _SUPPORTED_FORMATS = frozenset({"wav", "mp3", "pcm"})

@@ -1,3 +1,23 @@
+### feat(workbench): share Hermes work summaries with SyntH
+
+**Before.** D18 and B17 had no read path for what the Hermes profiles were working on. Hermes turns stayed inside their own sessions and SyntH could not follow active projects or send a useful observation back.
+
+**Now.** A profile-native Hermes publisher publishes sanitized, model-summarised work cards for interactive chats (cron and subagent turns excluded; revoked conversations stay revoked). The SyntH plugin `plugins/hermes_workbench/` reads the local broker on a cached 30 s loop, shows at most three distinct-project cards in verified private owner turns, and exposes one optional advisory action, `hermes_feedback`, when advisory mode is enabled. D18 and B17 use the same code, with only the instance label (`Dee`/`2B`) and credential name differing. The read format omits routing metadata when advisory mode is off and keeps cards for 24 hours.
+
+**Not changed.** A2A review/execution, autonomous memory import and group-chat injection remain disabled. Source and tests are ported to B17; runtime endpoints and credentials are configured per instance.
+
+**Location.** `core/chat_context.py`, `core/prompt_engine.py`, `plugins/hermes_workbench/`, `tests/hermes_workbench/`. Verified with 54 targeted tests in an isolated worktree.
+
+### feat(endpoints): Fish Audio Speech 3 model tiers
+
+**Before.** The Fish Audio provider preset, legacy HTTP Vox hints and live B17 endpoint were pinned to the older `s2.1-pro-free` default and three model choices.
+
+**Now.** The shared connector and preset use `s3-pro-free` by default and expose `s3-pro`, `s3-pro-free`, `drama-3`, `s2.1-pro`, `s2-pro` and `s1`. The B17 `fish-audio` endpoint row (id 14) is updated to the same six tiers and default while retaining its credentials, reference voice and other extra configuration.
+
+**Not changed.** The Fish API request shape, voice-reference fields and existing engine enablement.
+
+**Location.** `core/external_endpoints/adapters/fish_audio_adapter.py`, `plugins/vox_engines/http.py`, `providers/fish_audio.json`, `tests/test_external_endpoints_fish_audio.py`.
+
 ### feat(scene-context): the postflight budget is a dashboard setting, default 10 s
 
 **Before.** The current-scene postflight model call used a hardcoded 5-second budget. On slow or encrypted endpoints that expired routinely, producing 5-second `status=499 "request cancelled"` traces that read like provider failures even though the reply was unaffected.

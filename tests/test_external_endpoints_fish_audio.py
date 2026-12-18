@@ -88,7 +88,7 @@ async def test_fish_generate_tts_uses_reference_id_schema(monkeypatch) -> None:
         base_url="https://api.fish.audio/v1/tts",
         api_key="fa_test",
         extra_config={
-            "tts_model": "s2.1-pro-free",
+            "tts_model": "s3-pro-free",
             "tts_output_format": "wav",
             "tts_reference_id": "abc123",
         },
@@ -102,7 +102,7 @@ async def test_fish_generate_tts_uses_reference_id_schema(monkeypatch) -> None:
     assert payload == {"text": "Ciao", "format": "wav", "reference_id": "abc123"}
     headers = session.post_kwargs["headers"]
     assert headers["Authorization"] == "Bearer fa_test"
-    assert headers["model"] == "s2.1-pro-free"
+    assert headers["model"] == "s3-pro-free"
 
 
 @pytest.mark.asyncio
@@ -139,7 +139,10 @@ async def test_fish_probe_and_models() -> None:
 
     models = await adapter.list_models()
     model_ids = [m.id for m in models]
-    assert "s2.1-pro-free" in model_ids
+    assert "s3-pro" in model_ids
+    assert "s3-pro-free" in model_ids
+    assert "drama-3" in model_ids
+    assert "s2-pro" in model_ids
     assert all(m.capabilities.get("vox") for m in models)
 
 
