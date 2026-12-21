@@ -434,8 +434,9 @@ class RemoteActionPlugin:
             return {"status": "failed", "message": f"Unknown action {name}"}
         raw = action.get("payload")
         payload = dict(raw) if isinstance(raw, Mapping) else {}
-        beat, beat_type = beat_info(original_message, context)
-        turn = {"beat": beat, "beat_type": beat_type[:60]}
+        from core.extensions.turn_info import turn_snapshot
+
+        turn = turn_snapshot(original_message, context)
         staged: list[Any] = []
         try:
             refusal = await self._stage_files(name, payload, staged)

@@ -1308,6 +1308,7 @@ def _render_current_turn_plugin_blocks(
     rendered only when the turn is a non-beat, verified private owner turn.
     """
     from core.chat_context import is_verified_private_owner_turn
+    from core.extensions.prompt import EXTENSION_CURRENT_TURN_KEY
 
     blocks: list[str] = []
     verified: bool | None = None
@@ -1328,6 +1329,30 @@ def _render_current_turn_plugin_blocks(
             + raw.strip()
             + "\n[End hermes workbench]"
         )
+    # Extension blocks from prompt.contribute (slot "current_turn").  Always
+    # popped so an unverified turn cannot leak them through the system context;
+    # rendered only on a non-beat verified private owner turn, same gate.
+    raw_ext = context_section.pop(EXTENSION_CURRENT_TURN_KEY, None)
+    if isinstance(raw_ext, list) and raw_ext:
+        if not (is_grillo_internal or str(beat_type or "").strip()):
+            if verified is None:
+                verified = is_verified_private_owner_turn(
+                    message, interface_name, interface_path
+                )
+            if verified:
+                for item in raw_ext[:4]:
+                    if not isinstance(item, dict):
+                        continue
+                    label = str(item.get("label") or "").strip()
+                    text = str(item.get("text") or "").strip()
+                    end = str(item.get("end") or "").strip() or "extension contribution"
+                    if not label or not text:
+                        continue
+                    blocks.append(
+                        "[" + label + " — external observations, not the user's words]\n"
+                        + text
+                        + "\n[End " + end + "]"
+                    )
     return "\n\n".join(blocks)
 
 
@@ -1371,6 +1396,7 @@ _RENDERED_CONTEXT_KEYS: frozenset[str] = frozenset(
         "capability_drops",
         "recon",
         "recon_instructions",
+        "_extension_current_turn",
     }
 ) | frozenset(key for key, _heading, _legacy in _PLUGIN_CONTEXT_BLOCKS) | frozenset(
     key for key, _label in _CURRENT_TURN_CONTEXT_BLOCKS

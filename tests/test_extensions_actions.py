@@ -226,16 +226,13 @@ async def test_execute_asks_the_extension_and_returns_its_answer() -> None:
         {"type": "get_forecast", "payload": {"city": "Rome"}}
     )
     assert result == {"status": "success", "message": "Sunny"}
-    assert session.calls == [
-        (
-            "action.execute",
-            {
-                "name": "get_forecast",
-                "payload": {"city": "Rome"},
-                "turn": {"beat": False, "beat_type": ""},
-            },
-        )
-    ]
+    assert len(session.calls) == 1
+    method, params = session.calls[0]
+    assert method == "action.execute"
+    assert params["name"] == "get_forecast"
+    assert params["payload"] == {"city": "Rome"}
+    assert params["turn"]["beat"] is False
+    assert params["turn"]["beat_type"] == ""
 
 
 @pytest.mark.asyncio
@@ -553,8 +550,10 @@ async def test_the_extension_is_told_when_the_synth_is_on_its_own_beat() -> None
         {"type": "get_forecast", "payload": {"city": "x"}},
         original_message=SimpleNamespace(grillo_beat=True, beat_type="dream"),
     )
-    assert session.calls[0][1]["turn"] == {"beat": True, "beat_type": "morning"}
-    assert session.calls[1][1]["turn"] == {"beat": True, "beat_type": "dream"}
+    assert session.calls[0][1]["turn"]["beat"] is True
+    assert session.calls[0][1]["turn"]["beat_type"] == "morning"
+    assert session.calls[1][1]["turn"]["beat"] is True
+    assert session.calls[1][1]["turn"]["beat_type"] == "dream"
 
 
 @pytest.mark.asyncio
