@@ -82,9 +82,11 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
         base_url: str,
         api_key: str = "",
         timeout: float = 60.0,
+        headers: dict[str, str] | None = None,
         *,
         provider_tag: str = "openai_compat",
     ) -> None:
+        self._extra_headers = dict(headers or {})
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key or "sk-nokey"
         self._timeout = timeout
@@ -115,6 +117,8 @@ class OpenAICompatAdapter(BaseProtocolAdapter):
                         "HTTP-Referer": "https://github.com/XargonWan/Synthetic_Heart",
                         "X-Title": "Synthetic Heart",
                     }
+                # ``extra_config.headers`` (the old OPENAPI_CUSTOM_HEADERS) wins.
+                default_headers.update(self._extra_headers)
                 self._client = AsyncOpenAI(
                     base_url=self._sdk_base_url(),
                     api_key=self._api_key,

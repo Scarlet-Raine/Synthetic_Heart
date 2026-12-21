@@ -163,8 +163,9 @@ def test_chutes_preset_is_exposed_to_the_webui_wizard_and_venice_remains() -> No
 def test_webui_js_renders_the_e2ee_toggle_and_chutes_icon() -> None:
     engines_js = (ROOT / "res/synth_webui/js/engines.js").read_text(encoding="utf-8")
     main_js = (ROOT / "res/synth_webui/js/main.js").read_text(encoding="utf-8")
+    icons_js = (ROOT / "res/synth_webui/js/provider-icons.js").read_text(encoding="utf-8")
     assert "spec.type === 'toggle'" in engines_js
-    assert "chutes: '🔒'" in engines_js
+    assert "chutes:" in icons_js
     assert "cfg-bool-chutes-e2ee" in main_js
     assert "'chutes_e2ee'" in main_js
 

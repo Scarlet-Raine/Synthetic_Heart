@@ -191,9 +191,9 @@ class SceneContextPlugin(PluginBase):
         kind = getattr(getattr(message, "chat", None), "type", None)
         kind = kind or context.get("chat_type")
         if kind is None:
-            from core.history_engine import telegram_chat_kind
+            from core.chat_context import resolve_chat_kind
 
-            kind = telegram_chat_kind(path)
+            kind = resolve_chat_kind(message, path)
         return path if kind in {"private", "dm"} else None
 
     def is_recon_eligible(self, message=None, context_memory=None):
