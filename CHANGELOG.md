@@ -1,3 +1,10 @@
+### feat(library): search local reference documents from Activity and WebUI chat
+<!-- 2026-12-21 -->
+
+- Keep TXT and Markdown references separate from SOUL. Browser storage is the default; explicit server imports support revision checks, undo and opt-in `/library` lookup.
+- Allow SyntH to read is a separate per-revision opt-in for automatic reference excerpts in normal chat prompts, with a separate All interfaces grant for sharing beyond WebUI. The configured chat provider can see those excerpts.
+- Fast uses SQLite FTS5. Deep and Multi use optional local ONNX assets. No automatic model downloads or generated answers.
+
 ### feat(workbench): share Hermes work summaries with SyntH
 
 **Before.** D18 and B17 had no read path for what the Hermes profiles were working on. Hermes turns stayed inside their own sessions and SyntH could not follow active projects or send a useful observation back.
