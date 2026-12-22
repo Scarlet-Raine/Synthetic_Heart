@@ -24,6 +24,7 @@ port, so both are tested without a database. Each component runs once (``State.l
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -62,12 +63,28 @@ class Component:
     #: a key the operator changed (a stored value other than its default) counts as use too, so a
     #: world she was pointed at but never entered still brings its adapter.
     defaults: Mapping[str, str] = field(default_factory=dict)
+    #: Old settings whose value differs from their shipped default show that the component was
+    #: used, for a component whose required credential is shared with another subsystem (the
+    #: Gemini API key is also used by the REST engines, so the Live options prove Live was set up).
+    evidence: Mapping[str, str] = field(default_factory=dict)
+    #: The old in-tree module, while it is still present in this Core build. Migration waits until
+    #: the plugin is actually removed so an installation never runs the old plugin and its
+    #: extension at once.
+    old_module: str = ""
+
+
+def _same(*keys: str) -> dict[str, str]:
+    """A settings map for old config keys that kept their name in the extension."""
+    return {key: key for key in keys}
 
 
 COMPONENTS: tuple[Component, ...] = (
     Component(
         "official/telegram_bot",
-        {"BOTFATHER_TOKEN": "BOTFATHER_TOKEN"},
+        {
+            "BOTFATHER_TOKEN": "BOTFATHER_TOKEN",
+            "TELEGRAM_BOT_USE_SYNTH_AVATAR": "TELEGRAM_USE_SYNTH_AVATAR",
+        },
         required=("BOTFATHER_TOKEN",),
         enabled_keys=("INTERFACE_ENABLED__telegram_bot",),
     ),
@@ -98,6 +115,7 @@ COMPONENTS: tuple[Component, ...] = (
             "FLUXER_API_BASE_URL": "FLUXER_API_BASE_URL",
             "FLUXER_GATEWAY_URL": "FLUXER_GATEWAY_URL",
             "FLUXER_API_VERSION": "FLUXER_API_VERSION",
+            "FLUXER_BOT_USE_SYNTH_AVATAR": "FLUXER_USE_SYNTH_AVATAR",
         },
         required=("FLUXER_TOKEN",),
         enabled_keys=("INTERFACE_ENABLED__fluxer_bot",),
@@ -116,8 +134,9 @@ COMPONENTS: tuple[Component, ...] = (
         default_package=False,
     ),
     # Gemini Live was an in-tree engine behind the Live selector. ``GEMINI_API_KEY`` alone says
-    # nothing (the LLM engines use it too): it counts as used when the operator **chose** a Live
-    # engine (``LIVE_CORTEX``), and then the engine of the same name is fetched with its options.
+    # nothing (the LLM engines use it too): it counts as used when the operator configured Live
+    # (any Live option moved away from its default, including the voice), and then the engine is
+    # fetched with its options.
     Component(
         "official/gemini_live",
         {
@@ -127,8 +146,18 @@ COMPONENTS: tuple[Component, ...] = (
             "LIVE_THINKING_LEVEL": "GEMINI_LIVE_THINKING_LEVEL",
             "LIVE_THINKING_BUDGET": "GEMINI_LIVE_THINKING_BUDGET",
         },
-        required=("GEMINI_API_KEY", "LIVE_CORTEX"),
+        required=("GEMINI_API_KEY",),
         unset_values={"LIVE_CORTEX": ("default", "none")},
+        evidence={
+            "LIVE_CORTEX": "Default",
+            "LIVE_VOICE_NAME": "Aoede",
+            "LIVE_VOICE_STYLE": "",
+            "LIVE_AFFECTIVE_DIALOG": "False",
+            "LIVE_PROACTIVE_AUDIO": "False",
+            "LIVE_THINKING_LEVEL": "minimal",
+            "LIVE_THINKING_BUDGET": "0",
+            "LIVE_API_KEY": "",
+        },
         default_package=False,
     ),
     Component(
@@ -145,6 +174,7 @@ COMPONENTS: tuple[Component, ...] = (
             "MATRIX_INVITE_POLICY": "MATRIX_INVITE_POLICY",
             "MATRIX_PRIVATE_MESSAGES": "MATRIX_PRIVATE_MESSAGES",
             "MATRIX_TRUSTED_USERS": "MATRIX_TRUSTED_USERS",
+            "MATRIX_CHAT_USE_SYNTH_AVATAR": "MATRIX_USE_SYNTH_AVATAR",
         },
         required=("MATRIX_USER",),
         enabled_keys=("INTERFACE_ENABLED__matrix_chat",),
@@ -260,6 +290,105 @@ COMPONENTS: tuple[Component, ...] = (
             "MINECRAFT_SKIN_URL": "",
         },
     ),
+    # Home Assistant and agpeer were in-tree plugins upstream too; their extensions live in the
+    # Raine repository, which every installation seeds. A configured house (a token) or a
+    # configured agpeer core (a token) fetches the extension with every setting it kept.
+    Component(
+        "scarlet-raine/home_assistant",
+        _same(
+            "HASS_BASE_URL",
+            "HASS_TOKEN",
+            "HASS_VERIFY_TLS",
+            "HASS_AWARENESS_ENABLED",
+            "HASS_AWARENESS_ENTITIES",
+            "HASS_AWARENESS_MAX_CHARS",
+            "HASS_AWARENESS_EXCLUDE",
+            "HASS_AWARENESS_MAX_AGE_SEC",
+            "HASS_ALLOWED_DOMAINS",
+            "HASS_DENIED_DOMAINS",
+            "HASS_CALL_TIMEOUT_SEC",
+            "HASS_JOB_TIMEOUT_SEC",
+            "HASS_IMAGE_ENABLED",
+            "HASS_IMAGE_SCRIPT",
+            "HASS_IMAGE_ENTITIES",
+            "HASS_IMAGE_DEFAULT_STYLE",
+            "HASS_IMAGE_EDIT_ENABLED",
+            "HASS_IMAGE_DAILY_CAP",
+            "HASS_MEDIA_CACHE_DIR",
+            "HASS_MEDIA_KEEP",
+            "HASS_MAX_MEDIA_MB",
+            "HASS_ENABLED",
+            "HASS_BEAT_AWARENESS_ENABLED",
+            "HASS_BEAT_AWARENESS_BEATS",
+            "HASS_BEAT_AWARENESS_MAX_CHARS",
+            "HASS_BEAT_ACTIONS_ALLOWED",
+            "HASS_WEATHER_ENABLED",
+            "HASS_WEATHER_ENTITY",
+            "HASS_WEATHER_FORECAST_HOURS",
+            "HASS_LOCATION_ENABLED",
+            "HASS_LOCATION_LABEL",
+            "HASS_TIMEZONE_ENABLED",
+            "HASS_CORE_CONFIG_TTL_SEC",
+        ),
+        required=("HASS_TOKEN",),
+        enabled_keys=("PLUGIN_ENABLED__home_assistant", "HASS_ENABLED"),
+        default_package=False,
+        old_module="plugins.home_assistant.home_assistant",
+    ),
+    Component(
+        "scarlet-raine/agpeer",
+        _same(
+            "AGPEER_API_BASE",
+            "AGPEER_TOKEN",
+            "AGPEER_DOWNLOAD_ROOT",
+            "AGPEER_TIMEOUT_SEC",
+            "AGPEER_ALLOW_DESTRUCTIVE",
+        ),
+        required=("AGPEER_TOKEN",),
+        enabled_keys=("PLUGIN_ENABLED__agpeer",),
+        default_package=False,
+        old_module="plugins.agpeer.agpeer",
+    ),
+    # The fork's opt-in scene and Hermes Workbench plugins moved to the Raine repository. Their
+    # extension copies wait while the in-tree module is still in this Core build, so the old
+    # plugin and its extension are never both live; removing the plugin lets the migration run.
+    Component(
+        "scarlet-raine/scene_context",
+        _same(
+            "SCENE_CONTEXT_ENABLED",
+            "SCENE_CONTEXT_MAX_AGE_SECONDS",
+            "SCENE_CONTEXT_POSTFLIGHT_ENABLED",
+            "SCENE_CONTEXT_POSTFLIGHT_TIMEOUT_SECONDS",
+        ),
+        must_be_on=("SCENE_CONTEXT_ENABLED",),
+        enabled_keys=("PLUGIN_ENABLED__scene_context",),
+        default_package=False,
+        old_module="plugins.scene_context.scene_context",
+    ),
+    Component(
+        "scarlet-raine/hermes_workbench",
+        _same(
+            "HERMES_WORKBENCH_ENABLED",
+            "HERMES_WORKBENCH_ADVISORY_ENABLED",
+            "HERMES_WORKBENCH_REVIEW_ENABLED",
+            "HERMES_WORKBENCH_BROKER_TOKEN",
+            "HERMES_WORKBENCH_BROKER_PORT",
+            "HERMES_WORKBENCH_BROKER_TIMEOUT",
+            "HERMES_WORKBENCH_OPT_IN_PATHS",
+            "HERMES_WORKBENCH_CARDS_LIMIT",
+            "HERMES_WORKBENCH_ACTIVE_MINUTES",
+            "HERMES_WORKBENCH_DISPLAY_WINDOW_HOURS",
+            "HERMES_WORKBENCH_REFRESH_SECONDS",
+            "HERMES_WORKBENCH_REVIEW_INTERVAL_SECONDS",
+            "HERMES_WORKBENCH_REVIEW_QUIET_SECONDS",
+            "HERMES_WORKBENCH_REVIEW_COOLDOWN_SECONDS",
+            "HERMES_WORKBENCH_FEEDBACK_COOLDOWN_SECONDS",
+        ),
+        must_be_on=("HERMES_WORKBENCH_ENABLED",),
+        enabled_keys=("PLUGIN_ENABLED__hermes_workbench",),
+        default_package=False,
+        old_module="plugins.hermes_workbench.hermes_workbench",
+    ),
 )
 
 
@@ -271,9 +400,31 @@ def old_keys() -> list[str]:
         keys.update(component.required)
         keys.update(component.enabled_keys)
         keys.update(component.must_be_on)
+        keys.update(component.evidence)
+        keys.update(component.defaults)
         if component.session:
             keys.add(component.session[0])
     return sorted(keys)
+
+
+def with_environment(
+    rows: Mapping[str, str],
+    keys: Iterable[str],
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """The old effective settings: an environment variable overrides the stored row.
+
+    The old plugins read their config through ``config_registry.get_value``, which lets a
+    variable from ``.env`` win over the database. A token that only ever lived in ``.env``
+    (the common BOTFATHER_TOKEN setup) must therefore be visible to the migration too.
+    """
+    env = os.environ if environ is None else environ
+    found = {key: value for key, value in rows.items() if value is not None}
+    for key in set(keys):
+        value = env.get(key)
+        if value is not None and value.strip() != "":
+            found[key] = value
+    return found
 
 
 @dataclass
@@ -325,6 +476,15 @@ def decide(
     if not configured:
         decision.reason = "its mandatory settings were never filled in: it never worked"
         return decision
+    if component.evidence and not any(
+        _has(rows.get(key))
+        and (rows.get(key) or "").strip().lower()
+        not in component.unset_values.get(key, ())
+        and (rows.get(key) or "").strip().lower() != str(default).strip().lower()
+        for key, default in component.evidence.items()
+    ):
+        decision.reason = "none of its settings were changed: it was not used"
+        return decision
     decision.migrate = True
     decision.switch_off = off
     decision.install = not component.default_package and not off
@@ -368,6 +528,9 @@ class LegacyPort(Protocol):
 @dataclass
 class Report:
     lines: list[str] = field(default_factory=list)
+    #: Components whose migration finished and must not run again. A component whose extension
+    #: could not be installed (or failed part-way) is left out so the next start retries it.
+    completed: list[str] = field(default_factory=list)
 
     def add(self, line: str) -> None:
         self.lines.append(line)
@@ -391,6 +554,7 @@ async def migrate(
         ext = decision.extension_id
         if not decision.migrate:
             report.add(f"{ext}: nothing to carry over ({decision.reason})")
+            report.completed.append(ext)
             continue
         try:
             if decision.install and not port.installed(ext):
@@ -404,6 +568,10 @@ async def migrate(
                 report.add(f"{ext}: installed (it was in use)")
             if not port.installed(ext):
                 report.add(f"{ext}: not installed, nothing carried over")
+                # A default extension that is not installed has its own retry; if it has
+                # settings to carry, stay pending until it appears so they are not lost.
+                if not decision.settings and not decision.session:
+                    report.completed.append(ext)
                 continue
             written = [
                 key
@@ -418,6 +586,7 @@ async def migrate(
                 f"{ext}: {decision.reason}; carried over "
                 f"{', '.join(written) if written else 'nothing new'}"
             )
+            report.completed.append(ext)
         except Exception as exc:  # noqa: BLE001 - one component must not stop the others
             report.add(f"{ext}: migration failed ({type(exc).__name__}: {exc})")
     return report

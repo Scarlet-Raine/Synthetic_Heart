@@ -18,6 +18,7 @@ Directory layout under the runtime root (``<data root>/extensions``)::
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -413,31 +414,52 @@ _web_task: asyncio.Future[bool] | None = None
 _store_task: asyncio.Future[bool] | None = None
 
 
+def _old_plugin_present(module: str) -> bool:
+    """Whether the old in-tree plugin module is still importable in this build."""
+    try:
+        return importlib.util.find_spec(module) is not None
+    except Exception:  # noqa: BLE001 - an unreadable module means it is gone
+        return False
+
+
 async def _migrate_legacy(root: Path) -> str:
     """Carry the old plugins' settings over to their extensions, once. Never raises."""
     try:
-        from core.extensions.legacy import migrate, old_keys
+        from core.extensions.legacy import COMPONENTS, migrate, old_keys
         from core.extensions.legacy_port import CoreLegacyPort, read_rows
+        from core.extensions.repo.config import LEGACY_MIGRATION_VERSION
         from core.extensions.repo.installer import Installer
 
-        from core.extensions.legacy import COMPONENTS
-
         installer = Installer(root, skins_dir=default_skins_dir())
+        state = installer.state.load()
+        upgraded = state.legacy_version < LEGACY_MIGRATION_VERSION
+        already = [] if upgraded else list(state.legacy_migrated)
+        if upgraded:
+            # Rerun the migration once under the new rules: an earlier build could record a
+            # component as done before `.env`-only tokens were carried or before its
+            # extension could run on this machine (a Windows build, a repository that was
+            # briefly unreachable).
+            state.legacy_migrated = []
+            state.legacy_version = LEGACY_MIGRATION_VERSION
+        pending = [c for c in COMPONENTS if c.extension_id not in already]
+        # While an old in-tree plugin is still shipped in this Core build it keeps working
+        # there; its extension waits until the plugin is actually removed so both never run.
         pending = [
             c
-            for c in COMPONENTS
-            if c.extension_id not in installer.state.load().legacy_migrated
+            for c in pending
+            if not (c.old_module and _old_plugin_present(c.old_module))
         ]
         if not pending:
+            if upgraded:
+                installer.state.save(state)
             return ""
         report = await migrate(
             await read_rows(old_keys()), CoreLegacyPort(installer), pending
         )
+        # Reload: migration installs extensions, and must not be overwritten by the stale copy.
         state = installer.state.load()
-        state.legacy_migrated = [
-            *state.legacy_migrated,
-            *(c.extension_id for c in pending),
-        ]
+        state.legacy_migrated = sorted({*already, *report.completed})
+        state.legacy_version = LEGACY_MIGRATION_VERSION
         installer.state.save(state)
         return "[extensions] settings of the old plugins: " + "; ".join(report.lines)
     except Exception as exc:  # noqa: BLE001 - never stop start-up (and retry next time)

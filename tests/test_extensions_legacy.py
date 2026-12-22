@@ -15,6 +15,7 @@ from core.extensions.legacy import (
     decide,
     migrate,
     old_keys,
+    with_environment,
 )
 from core.extensions.legacy_port import CoreLegacyPort
 from core.extensions.repo.installer import InstallError, Installer
@@ -32,6 +33,13 @@ class TestGeminiLive:
     def test_a_key_alone_installs_nothing(self) -> None:
         d = decide(component("official/gemini_live"), {"GEMINI_API_KEY": "k"})
         assert not d.migrate and not d.install
+
+    def test_a_live_voice_change_counts_as_live_use(self) -> None:
+        d = decide(
+            component("official/gemini_live"),
+            {"GEMINI_API_KEY": "k", "LIVE_VOICE_NAME": "Despina"},
+        )
+        assert d.migrate and d.install
 
     @pytest.mark.parametrize("chosen", ["Default", "default", "None", "", "  "])
     def test_a_selector_that_never_left_its_default_is_not_a_choice(
@@ -541,14 +549,19 @@ class TestStartup:
         async def rows(keys: Any) -> dict[str, str]:
             return {"DISCORD_BOT_TOKEN": "tok", "FLUXER_TOKEN": "old"}
 
-        port = FakePort(set())
+        port = FakePort({"official/fluxer"})
         monkeypatch.setattr(legacy_port, "read_rows", rows)
         monkeypatch.setattr(legacy_port, "CoreLegacyPort", lambda installer: port)
         note = await runtime._migrate_legacy(tmp_path)  # noqa: SLF001
-        assert "official/discord: installed" in note and "fluxer" not in note
-        assert ("install", "official/discord") in port.calls
-        assert "official/discord" in Installer(tmp_path).state.load().legacy_migrated
+        assert "official/discord: installed" in note
+        assert (
+            "install",
+            "official/discord",
+        ) in port.calls and "official/discord" in Installer(
+            tmp_path
+        ).state.load().legacy_migrated
         assert await runtime._migrate_legacy(tmp_path) == ""  # noqa: SLF001
+        assert Installer(tmp_path).state.load().legacy_version == 2
 
     async def test_an_unreadable_database_is_retried_next_start(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -697,3 +710,204 @@ class TestMinecraftWasASubPlugin:
             used_history=True,
         )
         assert not decision.migrate and not decision.install
+
+
+class TestRaineExtensions:
+    """The extensions that replaced in-tree plugins in the Raine repository."""
+
+    def test_home_assistant_carries_its_house_settings(self) -> None:
+        rows = {
+            "HASS_TOKEN": "tok",
+            "HASS_BASE_URL": "http://192.168.1.25:8123",
+            "HASS_LOCATION_LABEL": "the Dragonja valley",
+            "HASS_AWARENESS_EXCLUDE": "binary_sensor.iphone_kiosk_screensaver",
+        }
+        decision = decide(component("scarlet-raine/home_assistant"), rows)
+        assert decision.migrate and decision.install and not decision.switch_off
+        assert decision.settings == rows
+
+    def test_home_assistant_without_a_token_never_worked(self) -> None:
+        decision = decide(component("scarlet-raine/home_assistant"), {})
+        assert not decision.migrate and not decision.install
+        assert "never worked" in decision.reason
+
+    @pytest.mark.parametrize("key", ["PLUGIN_ENABLED__home_assistant", "HASS_ENABLED"])
+    def test_a_switched_off_home_assistant_is_not_fetched(self, key: str) -> None:
+        decision = decide(
+            component("scarlet-raine/home_assistant"),
+            {"HASS_TOKEN": "tok", key: "false"},
+        )
+        assert not decision.migrate and not decision.install
+
+    def test_agpeer_carries_its_core_settings(self) -> None:
+        rows = {
+            "AGPEER_TOKEN": "tok",
+            "AGPEER_API_BASE": "http://127.0.0.1:41000",
+            "AGPEER_DOWNLOAD_ROOT": "E:\\Media\\Music",
+        }
+        decision = decide(component("scarlet-raine/agpeer"), rows)
+        assert decision.migrate and decision.install
+        assert decision.settings == rows
+        assert not decide(component("scarlet-raine/agpeer"), {}).migrate
+
+    def test_scene_context_is_fetched_when_opted_in(self) -> None:
+        rows = {
+            "SCENE_CONTEXT_ENABLED": "true",
+            "SCENE_CONTEXT_POSTFLIGHT_ENABLED": "true",
+            "SCENE_CONTEXT_POSTFLIGHT_TIMEOUT_SECONDS": "10",
+        }
+        decision = decide(component("scarlet-raine/scene_context"), rows)
+        assert decision.migrate and decision.install
+        assert decision.settings == rows
+        off = decide(
+            component("scarlet-raine/scene_context"),
+            {**rows, "SCENE_CONTEXT_ENABLED": "false"},
+        )
+        assert not off.migrate and not off.install
+        assert not decide(component("scarlet-raine/scene_context"), {}).migrate
+
+    def test_hermes_workbench_carries_its_broker_settings(self) -> None:
+        rows = {
+            "HERMES_WORKBENCH_ENABLED": "true",
+            "HERMES_WORKBENCH_BROKER_TOKEN": "tok",
+            "HERMES_WORKBENCH_OPT_IN_PATHS": "telegram_bot/5208932647",
+        }
+        decision = decide(component("scarlet-raine/hermes_workbench"), rows)
+        assert decision.migrate and decision.install
+        assert decision.settings == rows
+        assert not decide(component("scarlet-raine/hermes_workbench"), {}).migrate
+
+
+class TestEffectiveOldSettings:
+    def test_environment_overrides_the_database(self) -> None:
+        rows = {"BOTFATHER_TOKEN": "stored", "HASS_TOKEN": "stored"}
+        merged = with_environment(
+            rows,
+            ["BOTFATHER_TOKEN", "HASS_TOKEN", "MISSING"],
+            {"BOTFATHER_TOKEN": "env", "HASS_TOKEN": "  ", "MISSING": ""},
+        )
+        assert merged == {"BOTFATHER_TOKEN": "env", "HASS_TOKEN": "stored"}
+
+    def test_environment_supplies_a_missing_key(self) -> None:
+        merged = with_environment({}, ["BOTFATHER_TOKEN"], {"BOTFATHER_TOKEN": "env"})
+        assert merged == {"BOTFATHER_TOKEN": "env"}
+
+
+class TestRetry:
+    @pytest.mark.asyncio
+    async def test_a_failed_install_is_not_marked_done_and_is_retried(self) -> None:
+        port = FakePort(set(), install_error="no version can run here")
+        rows = {"HASS_TOKEN": "tok"}
+        component_ = component("scarlet-raine/home_assistant")
+        first = await migrate(rows, port, [component_])
+        assert "could not be installed" in first.lines[0]
+        assert first.completed == []
+        assert not port.installed(component_.extension_id)
+        port.install_error = None
+        second = await migrate(rows, port, [component_])
+        assert second.completed == [component_.extension_id]
+        assert port.installed(component_.extension_id)
+        assert port.settings[(component_.extension_id, "HASS_TOKEN")] == "tok"
+
+
+@pytest.mark.asyncio
+class TestStartupCoverage:
+    async def test_an_env_only_telegram_token_is_carried_over(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from core.extensions import legacy_port, runtime
+
+        monkeypatch.setenv("BOTFATHER_TOKEN", "env-token")
+
+        async def rows(keys: Any) -> dict[str, str]:
+            return with_environment({}, keys)
+
+        port = FakePort({"official/telegram_bot"})
+        monkeypatch.setattr(legacy_port, "read_rows", rows)
+        monkeypatch.setattr(legacy_port, "CoreLegacyPort", lambda installer: port)
+        await runtime._migrate_legacy(tmp_path)  # noqa: SLF001
+        assert (
+            port.settings[("official/telegram_bot", "BOTFATHER_TOKEN")] == "env-token"
+        )
+
+    async def test_a_component_waits_while_its_old_plugin_is_still_present(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from core.extensions import legacy_port, runtime
+
+        async def rows(keys: Any) -> dict[str, str]:
+            return {
+                "SCENE_CONTEXT_ENABLED": "true",
+                "HERMES_WORKBENCH_ENABLED": "true",
+            }
+
+        port = FakePort(set())
+        monkeypatch.setattr(legacy_port, "read_rows", rows)
+        monkeypatch.setattr(legacy_port, "CoreLegacyPort", lambda installer: port)
+        monkeypatch.setattr(
+            runtime,
+            "_old_plugin_present",
+            lambda module: module == "plugins.scene_context.scene_context",
+        )
+        await runtime._migrate_legacy(tmp_path)  # noqa: SLF001
+        assert "scarlet-raine/scene_context" not in port.present
+        assert "scarlet-raine/hermes_workbench" in port.present
+        monkeypatch.setattr(runtime, "_old_plugin_present", lambda module: False)
+        await runtime._migrate_legacy(tmp_path)  # noqa: SLF001
+        assert "scarlet-raine/scene_context" in port.present
+
+    async def test_a_component_with_a_broken_install_stays_pending(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from core.extensions import legacy_port, runtime
+        from core.extensions.repo.installer import Installer
+
+        async def rows(keys: Any) -> dict[str, str]:
+            return {"HASS_TOKEN": "tok"}
+
+        port = FakePort(set(), install_error="no version can run here")
+        monkeypatch.setattr(legacy_port, "read_rows", rows)
+        monkeypatch.setattr(legacy_port, "CoreLegacyPort", lambda installer: port)
+        note = await runtime._migrate_legacy(tmp_path)  # noqa: SLF001
+        assert "scarlet-raine/home_assistant" in note
+        state = Installer(tmp_path).state.load()
+        assert "scarlet-raine/home_assistant" not in state.legacy_migrated
+        port.install_error = None
+        await runtime._migrate_legacy(tmp_path)  # noqa: SLF001
+        state = Installer(tmp_path).state.load()
+        assert "scarlet-raine/home_assistant" in state.legacy_migrated
+
+    async def test_an_extension_installed_during_migration_is_kept(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from core.extensions import legacy_port, runtime
+        from core.extensions.repo.config import InstalledRecord
+        from core.extensions.repo.installer import Installer
+
+        async def rows(keys: Any) -> dict[str, str]:
+            return {"HASS_TOKEN": "tok"}
+
+        class InstallingPort(FakePort):
+            def __init__(self, installer: Installer) -> None:
+                super().__init__(set())
+                self.installer = installer
+
+            def install(self, extension_id: str) -> str | None:
+                result = super().install(extension_id)
+                if result is None:
+                    state = self.installer.state.load()
+                    state.extensions[extension_id] = InstalledRecord(
+                        version="0.1.2", sha256="abc"
+                    )
+                    self.installer.state.save(state)
+                return result
+
+        monkeypatch.setattr(legacy_port, "read_rows", rows)
+        monkeypatch.setattr(
+            legacy_port, "CoreLegacyPort", lambda installer: InstallingPort(installer)
+        )
+        await runtime._migrate_legacy(tmp_path)  # noqa: SLF001
+        state = Installer(tmp_path).state.load()
+        assert "scarlet-raine/home_assistant" in state.extensions
+        assert "scarlet-raine/home_assistant" in state.legacy_migrated
+        assert state.legacy_version == 2

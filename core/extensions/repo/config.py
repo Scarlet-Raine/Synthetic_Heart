@@ -19,6 +19,10 @@ from typing import Any
 
 from core.extensions.manifest import EXTENSION_ID_RE
 
+#: The migration semantics version written to the state. A state written before this field
+#: existed (or with an older number) reruns the migration once: the first migration could
+#: miss `.env`-only tokens and settings of extensions that were not installed yet.
+LEGACY_MIGRATION_VERSION = 2
 #: The components the settings migration knew when it kept a single "done" flag.
 _MIGRATED_BEFORE_THE_LIST = (
     "official/telegram_bot",
@@ -268,6 +272,8 @@ class State:
     #: (``core.extensions.legacy``): each runs once, so a component added later still
     #: gets its turn on an installation that migrated the others long ago.
     legacy_migrated: list[str] = field(default_factory=list)
+    #: The semantics version of ``legacy_migrated`` (see :data:`LEGACY_MIGRATION_VERSION`).
+    legacy_version: int = LEGACY_MIGRATION_VERSION
     #: Repositories added by the Core itself at the first start (``provisioned_repositories``):
     #: each once, so one the operator removed is not put back.
     seeded_repos: list[str] = field(default_factory=list)
@@ -300,6 +306,10 @@ class StateStore:
         elif raw.get("legacy_done"):
             # Written before the list existed: these were the components then.
             state.legacy_migrated = list(_MIGRATED_BEFORE_THE_LIST)
+        raw_version = raw.get("legacy_version")
+        state.legacy_version = (
+            raw_version if isinstance(raw_version, int) and raw_version > 0 else 1
+        )
         state.declined = [d for d in raw.get("declined", []) if isinstance(d, str)]
         state.seeded_repos = [
             r for r in raw.get("seeded_repos", []) if isinstance(r, str)
@@ -315,6 +325,7 @@ class StateStore:
                 },
                 "defaults_done": state.defaults_done,
                 "legacy_migrated": sorted(set(state.legacy_migrated)),
+                "legacy_version": state.legacy_version,
                 "declined": sorted(set(state.declined)),
                 "seeded_repos": sorted(set(state.seeded_repos)),
             },

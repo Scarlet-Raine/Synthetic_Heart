@@ -8,13 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from core.extensions.core_ports import CoreConfig, config_key
-from core.extensions.legacy import FALSE_WORDS
+from core.extensions.legacy import FALSE_WORDS, with_environment
 from core.extensions.manifest import ConfigField, load_manifest
 from core.extensions.repo.installer import InstallError, Installer
 
 
 async def read_rows(keys: Iterable[str]) -> dict[str, str]:
-    """The stored ``config`` rows for ``keys`` (missing keys are simply absent)."""
+    """The effective old settings: stored ``config`` rows with ``.env`` values on top."""
     from core.db import get_conn_ctx
 
     wanted = sorted(set(keys))
@@ -33,7 +33,7 @@ async def read_rows(keys: Iterable[str]) -> dict[str, str]:
         value = row["value"] if isinstance(row, dict) else row[1]
         if value is not None:
             found[str(key)] = str(value)
-    return found
+    return with_environment(found, wanted)
 
 
 class CoreLegacyPort:
