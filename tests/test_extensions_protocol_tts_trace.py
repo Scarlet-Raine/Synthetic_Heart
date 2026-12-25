@@ -17,6 +17,9 @@ class _Session:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any], float | None]] = []
 
+    def allowed(self, capability: str) -> bool:
+        return True
+
     async def call(
         self, method: str, params: dict[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:
