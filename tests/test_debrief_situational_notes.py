@@ -59,6 +59,12 @@ def _install(
     corrector_text: str | None = None,
 ) -> dict[str, Any]:
     """Wire config, cortex engine, plugin registry and corrector for one turn."""
+    # The dated fixtures below must not turn into expired extractions over time.
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(
+        "core.soul.models.now_utc", lambda: datetime(2026, 9, 10, tzinfo=timezone.utc)
+    )
     monkeypatch.setattr(
         "plugins.debrief.debrief_situational_notes.config_registry.get_value",
         _plugin_config_value,
@@ -128,6 +134,31 @@ def _turn() -> tuple[Any, dict[str, Any]]:
         "session_id": "sess-1",
     }
     return original_message, context
+
+
+@pytest.mark.asyncio
+async def test_inverted_and_zero_windows_do_not_replace_notes(monkeypatch):
+    repo = _RecordingRepository()
+    _install(monkeypatch, llm_text="{}", repository=repo)
+    base = dict(
+        note_type="STATE",
+        subject="test",
+        summary="test",
+        priority=1,
+        confidence=0.8,
+        valid_until="2026-09-11T00:00:00Z",
+    )
+    rows = [
+        dict(base, valid_from=start)
+        for start in [
+            "2026-09-12T00:00:00Z",
+            "2026-09-11T01:00:00+01:00",
+            "2026-09-10T00:00:00Z",
+        ]
+    ]
+    rows.append(dict(base, valid_until="2026-09-09T00:00:00Z"))
+    assert await DebriefSituationalNotesPlugin()._store_notes(rows, "sess-1") == 1
+    assert len(repo.notes) == 1
 
 
 @pytest.mark.asyncio
@@ -306,6 +337,29 @@ async def test_turn_content_reaches_the_model(
     assert context["llm_response_text"] in user_part
     # A bare JSON object is exactly what got swallowed before.
     assert not user_part.strip().startswith("{")
+
+
+@pytest.mark.asyncio
+async def test_cache_tail_preserves_grillo_source_and_human_turn(monkeypatch):
+    calls = _install(
+        monkeypatch, llm_text='{"notes":[]}', repository=_RecordingRepository()
+    )
+    message, ctx = _turn()
+    monkeypatch.setenv("SYNTH_CACHE_LAYOUT", "tail")
+    for flag, kind, beat in (
+        (False, "diary", False),
+        (True, "diary", True),
+        (True, "observer", False),
+        (True, None, False),
+    ):
+        ctx["grillo_beat"] = flag
+        ctx["beat_type"] = kind
+        await DebriefSituationalNotesPlugin().on_debrief([], [], {}, ctx, message)
+        text = next(m["content"] for m in calls["messages"] if m["role"] == "user")
+        assert text.splitlines()[-1].startswith("now: ")
+        assert message.text in text and ctx["llm_response_text"] in text
+        assert ("The human said:" in text) is not beat
+        assert ("Internal Grillo task" in text) is beat
 
 
 def test_extract_instructions_scope_notes_to_the_human_and_canonical_subjects() -> None:
@@ -946,3 +1000,31 @@ async def test_an_ordinary_exchange_stays_shared(
     assert marked == []
     assert repo.notes[0].visibility == "shared"
     assert repo.notes[0].session_id == "sess-1"
+
+
+@pytest.mark.asyncio
+async def test_stable_extraction_keeps_reference_and_source(monkeypatch):
+    calls = _install(
+        monkeypatch, llm_text='{"notes":[]}', repository=_RecordingRepository()
+    )
+    message, ctx = _turn()
+    plugin = DebriefSituationalNotesPlugin()
+
+    async def filed(*args, **kwargs):
+        return "standing [n1]", {"n1": "id"}
+
+    async def claims():
+        return "false claims fixture"
+
+    monkeypatch.setattr(plugin, "_filed_notes_block", filed)
+    monkeypatch.setattr(plugin, "_known_false_block", claims)
+    monkeypatch.setenv("SYNTH_CACHE_LAYOUT_NOTES", "stable")
+    await plugin.on_debrief([], [], {}, ctx, message)
+    text = next(m["content"] for m in calls["messages"] if m["role"] == "user")
+    assert (
+        text.index("false claims fixture")
+        < text.index("standing [n1]")
+        < text.index("now: ")
+        < text.index("The human said:")
+    )
+    assert message.text in text and ctx["llm_response_text"] in text

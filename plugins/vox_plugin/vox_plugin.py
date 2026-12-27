@@ -558,6 +558,14 @@ class VoxPlugin(AIPluginBase):
         Returns:
             ``{"status": "success"|"skipped"|"error", ...}``
         """
+        # Explicit speech and merged captions bypass the ordinary text sender.
+        # Clean both before synthesis, caption delivery and disabled/error fallback.
+        from core.history_engine import strip_leading_age_marker
+
+        if text:
+            text = strip_leading_age_marker(text)
+        if merged_text:
+            merged_text = strip_leading_age_marker(merged_text)
         self.refresh_config()
 
         # Determine which engine is actually being used for this call.

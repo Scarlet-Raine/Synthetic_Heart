@@ -677,6 +677,17 @@ class DebriefSituationalNotesPlugin:
                 session_id=session_id,
                 visibility=visibility,
             )
+            # Compare normalized instants, including the implicit start at filing.
+            # Never retire a valid account for an empty or inverted window.
+            if (
+                note.valid_from is None
+                or note.valid_until is None
+                or note.valid_until <= note.valid_from
+            ):
+                log_debug(
+                    "[debrief_situational_notes] discarded invalid validity window"
+                )
+                continue
             try:
                 keep_id = await repository.upsert_situational_note(note)
                 stored += 1
@@ -889,17 +900,24 @@ class DebriefSituationalNotesPlugin:
         # only the keys it recognises (text/content/parts), silently dropping
         # everything else: the turn then never reaches the model and every
         # extraction comes back empty with no error anywhere.
-        user_prompt = (
-            f"now: {now.isoformat()}\n"
-            f"max_notes: {self._get_max_notes()}\n\n"
-            f"The human said:\n{user_message.strip()}\n\n"
-            f"The persona replied:\n{llm_response}"
+        from core.beat_utils import is_outbound_beat
+        from core.cache_layout import live_tail
+
+        source = "The human said:"
+        beat = context.get("beat_type")
+        if (
+            context.get("grillo_beat") is True
+            and isinstance(beat, str)
+            and beat.strip()
+            and not is_outbound_beat(beat.strip().lower())
+        ):
+            source = "Internal Grillo task (not human speech):"
+        limit = f"max_notes: {self._get_max_notes()}"
+        exchange = (
+            f"{source}\n{user_message.strip()}\n\nThe persona replied:\n{llm_response}"
         )
-        if filed_block:
-            user_prompt = f"{user_prompt}\n\n{filed_block}"
         claims_block = await self._known_false_block()
-        if claims_block:
-            user_prompt = f"{user_prompt}\n\n{claims_block}"
+        profile_text = ""
         instructions = _EXTRACT_INSTRUCTIONS
         person_id = (
             bio_profile.person_of_turn(original_message, context) if bio_on else None
@@ -907,8 +925,27 @@ class DebriefSituationalNotesPlugin:
         profile: Dict[str, Any] = {}
         if person_id is not None:
             profile = await bio_profile.load_profile(person_id)
-            user_prompt = f"{user_prompt}\n\n{bio_profile.profile_block(profile)}"
+            profile_text = bio_profile.profile_block(profile)
             instructions = f"{instructions}\n{bio_profile.BIO_INSTRUCTIONS}"
+
+        from core.cache_layout import stable_enabled
+
+        clock = f"now: {now.isoformat()}"
+        if stable_enabled("notes"):
+            # Keep the ranked selection, reference mapping and source label intact.
+            blocks = (
+                limit,
+                claims_block,
+                profile_text,
+                filed_block,
+                clock + "\n" + exchange,
+            )
+            user_prompt = "\n\n".join(filter(None, blocks))
+        else:
+            legacy = "\n\n".join(
+                filter(None, (limit, exchange, filed_block, claims_block, profile_text))
+            )
+            user_prompt = live_tail(clock, legacy, "notes")
 
         try:
             from core.config import derive_cortex_scope, get_active_cortex_engine

@@ -1029,6 +1029,12 @@ class SoulPlugin(PluginBase):
                         "summary": note.summary,
                         "priority": note.priority,
                         "confidence": note.confidence,
+                        "created_at": note.created_at.isoformat()
+                        if note.created_at
+                        else None,
+                        "updated_at": note.updated_at.isoformat()
+                        if getattr(note, "updated_at", None)
+                        else None,
                         "valid_from_relative": renderer.render_relative(
                             note.valid_from
                         ),

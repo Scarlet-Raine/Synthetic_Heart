@@ -3183,6 +3183,107 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
             }
         }
 
+        // The Chutes extension exposes only its exact pin. Its catalogue is public;
+        // never send the extension credential to the browser's catalogue request.
+        let changingPin = false;
+        async function renderChutesPin(active, anchor, settings) {
+            document.getElementById('chutes-pin-control')?.remove();
+            if (active?.name !== 'chutes' || !active.endpoint_id || !settings) return;
+            const pin = settings.find(item => item.key.endsWith('__CHUTES_MODEL'));
+            if (!pin) return;
+            const endpoint = `/api/external-endpoints/${active.endpoint_id}`;
+            const box = document.createElement('label');
+            box.id = 'chutes-pin-control';
+            box.style.cssText = 'display:grid;gap:4px;max-width:100%;min-width:0';
+            box.textContent = 'Chutes model';
+            const select = document.createElement('select');
+            select.id = 'chutes-model-select';
+            select.style.cssText = 'width:min(440px,100%);max-width:100%;font-size:1rem';
+            const note = document.createElement('small');
+            note.setAttribute('role', 'status');
+            box.append(select, note);
+            anchor.after(box);
+            select.disabled = true;
+            select.add(new Option(pin.value || 'No pin configured', pin.value || ''));
+            note.textContent = 'Checking Chutes catalogue…';
+            async function request(url, method = 'GET', body) {
+                const response = await fetch(url, {method, ...(body ? {
+                    headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+                } : {})});
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return response.json();
+            }
+            const readEndpoint = async () => (await request(endpoint)).endpoint;
+            const writePin = value => request('/api/config', 'POST', {key: pin.key, value});
+            const writeDefault = model => request(endpoint + '/model', 'PUT', {model});
+            const probe = async value => {
+                const result = await request(endpoint + '/probe', 'POST');
+                if (result.status !== 'success' || !result.models?.includes(value)) {
+                    throw new Error('Extension probe failed');
+                }
+            };
+            try {
+                const ep = await readEndpoint();
+                if (!box.isConnected) return;
+                if (ep.protocol !== 'chutes') { box.remove(); return; }
+                const resp = await fetch('https://llm.chutes.ai/v1/models', {
+                    credentials:'omit', referrerPolicy:'no-referrer', signal:AbortSignal.timeout(15000)
+                });
+                if (!resp.ok) throw new Error('Catalogue unavailable');
+                const ids = new Set((await resp.json()).data.filter(m =>
+                    m.confidential_compute === true && typeof m.id === 'string' && m.id.trim() &&
+                    !m.id.includes(',') && !/^default(:|$)/i.test(m.id.trim())
+                ).map(m => m.id));
+                if (!ids.size) throw new Error('No TEE models listed');
+                for (const id of [...ids].sort()) if (id !== pin.value) select.add(new Option(id, id));
+                note.textContent = `${ids.size} TEE models · Changing the pin also updates Iris if shared.`;
+                if (!ids.has(pin.value)) note.textContent = 'Current pin unavailable. Choose a TEE model.';
+                select.disabled = changingPin || !pin.editable;
+                select.onchange = async () => {
+                    const next = select.value;
+                    if (changingPin || !ids.has(next) || next === pin.value) return;
+                    changingPin = select.disabled = true;
+                    note.textContent = 'Saving and probing…';
+                    let changed = false;
+                    try {
+                        const current = await readEndpoint();
+                        const fresh = (await request('/api/config')).items.find(x => x.key === pin.key);
+                        if (current.protocol !== 'chutes' || current.default_model !== ep.default_model || fresh?.value !== pin.value) {
+                            throw new Error('Configuration changed. Reload the page.');
+                        }
+                        await writePin(next);
+                        changed = true;
+                        await writeDefault(next);
+                        await probe(next);
+                        const saved = await readEndpoint();
+                        if (saved.default_model !== next || saved.probe_status !== 'success') throw new Error('Model not saved');
+                        changed = false;
+                        window.showToast?.('Chutes model saved and verified', false);
+                        changingPin = false;
+                        return loadComponentsSummary();
+                    } catch (error) {
+                        select.value = pin.value;
+                        note.textContent = error.message;
+                        if (changed) {
+                            try {
+                                await writePin(pin.value);
+                                await writeDefault(ep.default_model || '');
+                                await probe(pin.value);
+                                note.textContent = 'Change failed. Previous model restored.';
+                            } catch {
+                                note.textContent = 'Rollback unverified. Check the Chutes extension settings and probe.';
+                            }
+                        }
+                    } finally {
+                        changingPin = false;
+                        select.disabled = false;
+                    }
+                };
+            } catch {
+                note.textContent = 'Cannot load TEE models. Check the Chutes extension settings.';
+            }
+        }
+
         async function loadComponentsSummary() {
                 try {
                     const componentsCortexListEl = document.getElementById('components-cortex-list');
@@ -3332,6 +3433,7 @@ function pickAccentDarkFromHex(hex) { return darkenHex(hex, 0.28); }
                         const modelSearch = document.getElementById('cortex-model-search');
                         const modelDropdown = document.getElementById('cortex-model-dropdown');
                         if (modelPicker && modelSearch && modelDropdown) {
+                            renderChutesPin(active, modelPicker, _componentConfigMap['ext:scarlet-raine/chutes']);
                             modelDropdown.onmousedown = (ev) => ev.preventDefault(); // keep input focus so dragging the scrollbar does not close the list
                             modelDropdown.replaceChildren();
                             modelDropdown.style.display = 'none';

@@ -133,7 +133,9 @@
         card.dataset.id = ep.id;
 
         // Header
-        card.querySelector('.ext-ep-label').textContent = ep.display_label || ep.name;
+        const legacyChutes = ep.protocol === 'openai' && ep.extra_config?.chutes_e2ee;
+        const suffix = ep.protocol === 'chutes' ? ' (extension)' : legacyChutes ? ' (legacy OpenAI)' : '';
+        card.querySelector('.ext-ep-label').textContent = (ep.display_label || ep.name) + suffix;
         const protoBadge = card.querySelector('.ext-ep-protocol');
         protoBadge.textContent = ep.protocol;
         protoBadge.style.background = protocolBadgeColor(ep.protocol);
@@ -800,7 +802,60 @@
     // Wizard — Step 2: edit existing endpoint
     // -----------------------------------------------------------------------
 
+    async function renderChutesEncryption(ep) {
+        document.getElementById('chutes-encryption')?.remove();
+        if (ep.protocol !== 'chutes') return;
+        const key = 'EXT__SCARLET_DRAINE_SCHUTES__CHUTES_E2EE';
+        const box = document.createElement('div');
+        box.id = 'chutes-encryption';
+        box.style.marginBottom = '14px';
+        box.innerHTML = '<label><input type="checkbox" disabled> Require end-to-end encryption</label><br><small role="status">Checking extension settings…</small>';
+        document.getElementById('ext-ep-capabilities-details').before(box);
+        const toggle = box.querySelector('input');
+        const note = box.querySelector('small');
+        async function read() {
+            const res = await fetch('/api/config', {cache: 'no-store'});
+            if (!res.ok) throw new Error();
+            const value = (await res.json()).items.find(i => i.key === key)?.value;
+            if (typeof value !== 'boolean') throw new Error();
+            return value;
+        }
+        async function refresh() {
+            toggle.disabled = true;
+            toggle.indeterminate = true;
+            try {
+                toggle.checked = await read();
+                toggle.indeterminate = false;
+                toggle.disabled = false;
+                note.textContent = 'Applies immediately to the Chutes extension, independently of Save. Langfuse capture is separate.';
+            } catch {
+                note.textContent = 'Encryption state unavailable. Reopen to retry.';
+            }
+        }
+        toggle.onchange = async () => {
+            const value = toggle.checked;
+            toggle.disabled = true;
+            try {
+                if (!value && !window.confirm('Disable Chutes E2E immediately? Requests will use HTTPS without end-to-end encryption. Canceling the editor will not undo this.')) {
+                    return await refresh();
+                }
+                note.textContent = 'Saving…';
+                if ((await read()) === value) return await refresh();
+                if (!box.isConnected) return;
+                const res = await fetch('/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key, value})});
+                if (!res.ok) throw new Error();
+                await refresh();
+                if (!toggle.indeterminate && toggle.checked !== value) throw new Error();
+            } catch {
+                await refresh();
+                note.textContent = toggle.indeterminate ? 'Encryption state unknown. Reopen to verify.' : 'Save not confirmed. Showing current setting.';
+            }
+        };
+        await refresh();
+    }
+
     async function openModalEdit(ep) {
+        void renderChutesEncryption(ep);
         setModalError('');
         setModalStatus('');
         document.getElementById('ext-ep-modal-title').textContent = 'Edit Endpoint';
@@ -875,6 +930,7 @@
     }
 
     function closeModal() {
+        document.getElementById('chutes-encryption')?.remove();
         const modal = document.getElementById('ext-ep-modal');
         if (modal) modal.style.display = 'none';
     }
